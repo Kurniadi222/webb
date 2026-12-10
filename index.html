@@ -1,0 +1,3440 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MineCap 3D — MC Skin VTuber, Smart Face & 3D Hair Studio</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/holistic.js" async></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #111827;
+      color: #f1f5f9;
+      user-select: none;
+    }
+    #stageContainer {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      background-color: #111927;
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      overflow: hidden;
+    }
+    #bgVideoEl, #arBgVideoEl {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      pointer-events: none;
+      z-index: 1;
+    }
+    #arBgVideoEl.mirrored {
+      transform: scaleX(-1);
+    }
+    #threeCanvasWrap {
+      position: absolute;
+      inset: 0;
+      z-index: 2;
+      cursor: grab;
+    }
+    #threeCanvasWrap:active {
+      cursor: grabbing;
+    }
+    .glass-panel {
+      background: rgba(13, 20, 34, 0.86);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      box-shadow: 0 14px 36px rgba(2, 6, 23, 0.55);
+    }
+    .pixel-preview {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      background-image:
+        linear-gradient(45deg, #1e293b 25%, transparent 25%),
+        linear-gradient(-45deg, #1e293b 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #1e293b 75%),
+        linear-gradient(-45deg, transparent 75%, #1e293b 75%);
+      background-size: 8px 8px;
+      background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 5px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.35);
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(96, 165, 250, 0.35);
+      border-radius: 9999px;
+    }
+    input[type="range"] {
+      accent-color: #38bdf8;
+    }
+    .ui-hidden .hud-hideable {
+      opacity: 0;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="stageContainer">
+    <!-- Optional Custom Video / AR Camera Backgrounds -->
+    <video id="bgVideoEl" class="hidden" autoplay loop muted playsinline></video>
+    <video id="arBgVideoEl" class="hidden mirrored" autoplay muted playsinline></video>
+
+    <!-- Hidden Webcam Capture Element for MediaPipe Holistic -->
+    <video id="webcamInputEl" class="hidden" autoplay muted playsinline></video>
+
+    <!-- 3D WebGL Viewport -->
+    <div id="threeCanvasWrap"></div>
+
+    <!-- Global Drag-and-Drop Overlay -->
+    <div id="globalDropOverlay" class="hidden absolute inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center pointer-events-none">
+      <div class="w-20 h-20 rounded-2xl bg-emerald-500/20 border-2 border-emerald-400 flex items-center justify-center mb-4">
+        <i data-lucide="upload-cloud" class="w-10 h-10 text-emerald-300"></i>
+      </div>
+      <h2 class="text-2xl font-bold text-white mb-1">Lepaskan File di Sini</h2>
+      <p class="text-sm text-slate-200 max-w-md">File <strong>Skin Minecraft (.PNG / .JPG WhatsApp)</strong> otomatis dideteksi mata, kulit & rambut 3D-nya lalu disesuaikan jadi model VTuber!</p>
+    </div>
+
+    <!-- TOP-LEFT VTUBER HUD -->
+    <div class="hud-hideable absolute top-3 left-3 z-30 flex flex-col gap-2 transition-opacity duration-200 max-w-[calc(100vw-1.5rem)]">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button id="btnToggleCamera" type="button" class="px-3.5 py-2 rounded-xl font-semibold text-xs bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg shadow-emerald-500/20 transition flex items-center gap-1.5">
+          <i data-lucide="camera" class="w-3.5 h-3.5"></i>
+          <span id="btnCameraLabel">Start Webcam</span>
+        </button>
+
+        <button id="btnToggleMic" type="button" title="Aktifkan Mikrofon untuk Lip-Sync Suara" class="glass-panel hover:bg-slate-800/80 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 transition flex items-center gap-1.5">
+          <i data-lucide="mic" class="w-3.5 h-3.5 text-amber-400"></i>
+          <span id="btnMicLabel">Mic Off</span>
+        </button>
+
+        <button id="btnRecenter" type="button" title="Kalibrasi Posisi Wajah & Badan" class="glass-panel hover:bg-slate-800/80 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 transition flex items-center gap-1.5">
+          <i data-lucide="crosshair" class="w-3.5 h-3.5 text-sky-400"></i>
+          <span>Calibrate</span>
+        </button>
+
+        <button id="btnFramingQuick" type="button" title="Ganti Kamera Close-Up VTuber / Full-Body" class="glass-panel hover:bg-slate-800/80 px-3 py-2 rounded-xl text-xs font-semibold text-sky-300 transition flex items-center gap-1.5">
+          <i data-lucide="user" class="w-3.5 h-3.5"></i>
+          <span id="framingQuickLabel">Mode: VTuber</span>
+        </button>
+
+        <button id="btnSnapshot" type="button" title="Simpan Foto PNG" class="glass-panel hover:bg-slate-800/80 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-200 transition flex items-center gap-1">
+          <i data-lucide="aperture" class="w-3.5 h-3.5 text-emerald-400"></i>
+        </button>
+
+        <button id="btnRecordVideo" type="button" title="Rekam Video WebM" class="glass-panel hover:bg-slate-800/80 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-200 transition flex items-center gap-1.5">
+          <span id="recordDot" class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
+          <span id="recordLabel" class="hidden sm:inline">Rekam</span>
+        </button>
+      </div>
+
+      <!-- Status Pill -->
+      <div class="glass-panel rounded-xl px-3 py-1.5 inline-flex items-center gap-2 w-fit text-[11px]">
+        <span id="pipStatusDot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        <span id="trackingBadge" class="font-semibold text-slate-200">Demo VTuber</span>
+        <span class="text-slate-500">·</span>
+        <span id="fpsCounter" class="font-mono text-emerald-300">60 fps</span>
+        <span class="text-slate-500">·</span>
+        <span id="armsDetectedText" class="font-mono text-sky-300">arms —</span>
+      </div>
+
+      <!-- Mouth Meter Box -->
+      <div class="glass-panel rounded-xl p-2.5 w-52 sm:w-56 space-y-1.5">
+        <div class="flex items-center justify-between text-[11px]">
+          <span class="font-bold text-slate-200">Mouth</span>
+          <span id="mouthStateLabel" class="font-mono text-[10px] text-slate-400">quiet</span>
+        </div>
+        <div class="flex items-center gap-2 text-[10px]">
+          <span class="w-7 text-slate-400 font-medium">Mic</span>
+          <div class="flex-1 h-2 rounded-full bg-slate-900/90 overflow-hidden border border-slate-800">
+            <div id="micLevelBar" class="h-full w-0 rounded-full bg-gradient-to-r from-emerald-400 via-amber-400 to-rose-500 transition-all duration-75"></div>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 text-[10px]">
+          <span class="w-7 text-slate-400 font-medium">Face</span>
+          <div class="flex-1 h-2 rounded-full bg-slate-900/90 overflow-hidden border border-slate-800">
+            <div id="faceMouthBar" class="h-full w-0 rounded-full bg-emerald-400 transition-all duration-75"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top-Right Toggle Studio Button -->
+    <div class="absolute top-3 right-3 z-40 flex items-center gap-1.5">
+      <button id="btnHideHud" type="button" title="Sembunyikan semua panel untuk OBS / TikTok (Tombol H)" class="glass-panel hover:bg-slate-800/80 px-2.5 py-2 rounded-xl text-[11px] font-medium text-slate-300 transition">
+        <span>H · UI</span>
+      </button>
+      <button id="btnToggleDrawer" type="button" class="hud-hideable glass-panel hover:bg-slate-800/80 px-3 py-2 rounded-xl text-xs font-semibold text-sky-300 transition flex items-center gap-1.5">
+        <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>
+        <span>MC VTuber Studio</span>
+      </button>
+    </div>
+
+    <!-- BOTTOM-LEFT WEBCAM PIP -->
+    <div id="pipContainer" class="hud-hideable absolute bottom-3 left-3 z-30 glass-panel rounded-2xl p-2 w-48 sm:w-60 transition-all">
+      <div class="flex items-center justify-between px-1 pb-1">
+        <span id="pipStatusText" class="text-[10px] font-mono text-slate-300 truncate">turn 0° nod 0° tilt 0°</span>
+        <button id="btnMinimizePip" type="button" title="Sembunyikan/Tampilkan Kamera" class="p-0.5 rounded hover:bg-slate-800 text-slate-300">
+          <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+        </button>
+      </div>
+      <div id="pipBody" class="relative rounded-xl overflow-hidden bg-slate-950 aspect-[4/3] border border-slate-800 flex items-center justify-center">
+        <canvas id="skeletonCanvas" width="320" height="240" class="w-full h-full object-cover"></canvas>
+        <div id="pipPlaceholder" class="absolute inset-0 flex flex-col items-center justify-center p-3 text-center bg-slate-950/90">
+          <i data-lucide="scan-face" class="w-6 h-6 text-emerald-400 mb-1"></i>
+          <p class="text-[10px] text-slate-300 leading-tight">Klik <strong>Start Webcam</strong> untuk deteksi kedip mata, mulut bicara, rambut 3D & tangan!</p>
+        </div>
+      </div>
+      <div id="pipJointReadout" class="mt-1.5 grid grid-cols-3 gap-1 text-[10px] text-center text-slate-300">
+        <div class="bg-slate-900/70 rounded px-1 py-0.5">Wajah: <span id="statHead" class="text-emerald-400 font-semibold">Demo</span></div>
+        <div class="bg-slate-900/70 rounded px-1 py-0.5">Tangan: <span id="statArms" class="text-emerald-400 font-semibold">Demo</span></div>
+        <div class="bg-slate-900/70 rounded px-1 py-0.5">Badan: <span id="statLegs" class="text-emerald-400 font-semibold">Demo</span></div>
+      </div>
+    </div>
+
+    <!-- RIGHT-SIDE MC SKIN VTUBER STUDIO INSPECTOR -->
+    <aside id="studioDrawer" class="hud-hideable absolute top-14 bottom-3 right-3 z-30 w-[calc(100%-1.5rem)] sm:w-84 md:w-96 max-w-sm glass-panel rounded-2xl flex flex-col overflow-hidden transition-transform duration-300">
+      <!-- 4 Tabs -->
+      <div class="grid grid-cols-4 gap-1 p-1.5 bg-slate-950/60 border-b border-slate-800/80">
+        <button type="button" data-tab="skin" class="studio-tab py-2 px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 bg-sky-500/20 text-sky-300 border border-sky-400/30">
+          <i data-lucide="shirt" class="w-3.5 h-3.5"></i>
+          <span>Skin</span>
+        </button>
+        <button type="button" data-tab="face" class="studio-tab py-2 px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 text-slate-300 hover:bg-slate-800/60">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+          <span>Wajah/Hair</span>
+        </button>
+        <button type="button" data-tab="bg" class="studio-tab py-2 px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 text-slate-300 hover:bg-slate-800/60">
+          <i data-lucide="image" class="w-3.5 h-3.5"></i>
+          <span>Background</span>
+        </button>
+        <button type="button" data-tab="motion" class="studio-tab py-2 px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 text-slate-300 hover:bg-slate-800/60">
+          <i data-lucide="activity" class="w-3.5 h-3.5"></i>
+          <span>Tracking</span>
+        </button>
+      </div>
+
+      <!-- Tab Panels -->
+      <div class="flex-1 overflow-y-auto custom-scroll p-3.5 space-y-3.5">
+        <!-- TAB 1: SKIN & AUTO-DETECT PREVIEW -->
+        <section id="tabPanel-skin" class="space-y-3.5">
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="text-[11px] font-bold uppercase tracking-wider text-sky-300">Upload File Skin (.PNG / .JPG WA)</label>
+              <span class="text-[10px] text-emerald-400 font-medium">Auto-Muka & Hair</span>
+            </div>
+            <label id="skinDropZone" for="skinFileInput" class="cursor-pointer block rounded-xl border-2 border-dashed border-sky-400/40 hover:border-sky-400 bg-slate-900/60 hover:bg-slate-900/90 p-3 text-center transition">
+              <input id="skinFileInput" type="file" accept="image/png,image/jpeg,image/webp,image/*" class="hidden" />
+              <div class="flex items-center gap-3">
+                <canvas id="skinPreviewCanvas" width="64" height="64" class="w-12 h-12 rounded-lg border border-slate-700 pixel-preview shrink-0"></canvas>
+                <div class="text-left min-w-0 flex-1">
+                  <p class="text-xs font-semibold text-white truncate">Klik / Tarik Skin ke Sini</p>
+                  <p id="activeSkinName" class="text-[11px] text-emerald-400 font-medium truncate mt-0.5">Aktif: Maroon VTuber (Video)</p>
+                  <p id="faceDetectSummaryChip" class="text-[10px] text-sky-300 truncate mt-0.5">Auto-Fit: Mata 2x2 · Rambut 3D Rapat</p>
+                </div>
+              </div>
+            </label>
+          </div>
+
+          <!-- WhatsApp / JPG Opaque Background Fix Controls -->
+          <div class="rounded-xl bg-slate-900/75 border border-slate-800 p-2.5 space-y-2">
+            <label class="flex items-center justify-between cursor-pointer">
+              <div>
+                <span class="block text-xs font-semibold text-white">Perbaiki Skin WA/JPG (Hapus Hitam/Putih)</span>
+                <span class="block text-[10px] text-slate-400">Membersihkan blok hitam pada layer luar & rambut</span>
+              </div>
+              <input id="chkAutoCleanSkin" type="checkbox" checked class="w-4 h-4 accent-emerald-400 rounded" />
+            </label>
+            <div class="flex items-center gap-2">
+              <span class="text-[10px] text-slate-400 shrink-0">Toleransi JPG:</span>
+              <input id="skinCleanTolerance" type="range" min="10" max="85" value="38" class="flex-1" />
+              <span id="skinCleanVal" class="text-[10px] font-mono text-sky-300 w-7 text-right">38</span>
+            </div>
+          </div>
+
+          <!-- Fetch by Minecraft Java Username -->
+          <div>
+            <label for="mcUsernameInput" class="block text-xs font-semibold text-slate-300 mb-1">Ambil dari Username Minecraft Java</label>
+            <div class="flex gap-1.5">
+              <input id="mcUsernameInput" type="text" placeholder="Contoh: Notch, Dream, Technoblade" class="flex-1 rounded-xl bg-slate-900/80 border border-slate-700/80 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-400" />
+              <button id="btnFetchUsernameSkin" type="button" class="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs transition shrink-0">
+                Pakai
+              </button>
+            </div>
+          </div>
+
+          <!-- Built-in Preset Skins -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-semibold text-slate-300">Preset Skin (Otomatis Disesuaikan)</span>
+              <button id="btnDownloadSkin" type="button" class="text-[11px] text-sky-400 hover:text-sky-300 font-medium flex items-center gap-1">
+                <i data-lucide="download" class="w-3 h-3"></i> Unduh PNG
+              </button>
+            </div>
+            <div id="presetSkinsGrid" class="grid grid-cols-2 gap-1.5"></div>
+          </div>
+
+          <!-- Arm Model & 3D Outer Layer -->
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btnArmModelToggle" type="button" class="rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/70 p-2.5 text-left transition">
+              <span class="block text-[10px] text-slate-400">Model Lengan</span>
+              <span id="armModelText" class="text-xs font-semibold text-white">Slim (3px VTuber)</span>
+            </button>
+            <button id="btnOuterLayerToggle" type="button" class="rounded-xl bg-slate-900/80 hover:bg-slate-800 border border-slate-700/70 p-2.5 text-left transition">
+              <span class="block text-[10px] text-slate-400">3D Voxel Layer Luar</span>
+              <span id="outerLayerText" class="text-xs font-semibold text-emerald-400">Aktif (3D Tebal)</span>
+            </button>
+          </div>
+
+          <div>
+            <label for="heldItemSelect" class="block text-xs font-semibold text-slate-300 mb-1">Item di Tangan Kanan</label>
+            <select id="heldItemSelect" class="w-full rounded-xl bg-slate-900/90 border border-slate-700/80 px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-400">
+              <option value="none">Tangan Kosong (VTuber)</option>
+              <option value="sword">Diamond Sword (Pedang Berlian)</option>
+              <option value="pickaxe">Diamond Pickaxe (Beliung)</option>
+              <option value="torch">Torch Menyala (Obor Cahaya)</option>
+            </select>
+          </div>
+        </section>
+
+        <!-- TAB 2: SMART SKIN FACE DETECTOR & VOLUMETRIC 3D HAIR STUDIO -->
+        <section id="tabPanel-face" class="hidden space-y-3.5">
+          <!-- Smart Face & Hair Analyzer Card -->
+          <div class="rounded-xl bg-gradient-to-br from-slate-900/90 to-sky-950/40 border border-sky-400/30 p-3 space-y-2.5">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-2.5">
+                <canvas id="faceZoomPreviewCanvas" width="32" height="32" class="w-11 h-11 rounded-lg border border-sky-400/40 pixel-preview shrink-0"></canvas>
+                <div>
+                  <span class="block text-xs font-bold text-sky-300">AI Deteksi Muka & Rambut Skin</span>
+                  <span id="faceAnalysisReport" class="block text-[10px] text-emerald-300 leading-snug mt-0.5">Mata Anime 2x2 & Rambut 3D disesuaikan otomatis</span>
+                </div>
+              </div>
+              <input id="chkCustomFace" type="checkbox" checked title="Aktifkan Wajah 3D Animasi" class="w-4 h-4 accent-sky-400 rounded mt-0.5 shrink-0" />
+            </div>
+
+            <button id="btnReanalyzeSkinFace" type="button" class="w-full py-2 px-3 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-200 text-xs font-semibold transition flex items-center justify-center gap-1.5">
+              <i data-lucide="wand-2" class="w-3.5 h-3.5"></i>
+              <span>Deteksi Ulang & Sesuaikan Muka + Rambut</span>
+            </button>
+          </div>
+
+          <!-- NEW UPGRADED 3D VOLUMETRIC HAIR ENGINE CONTROLS -->
+          <div class="rounded-xl bg-slate-900/80 border border-emerald-500/30 p-3 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <div>
+                <span class="block text-xs font-bold text-emerald-300">Model Rambut 3D Rapat & Goyang</span>
+                <span class="block text-[10px] text-slate-400">Tanpa celah retak + otomatis 3D meski skin polos</span>
+              </div>
+              <input id="chkHairPhysics" type="checkbox" checked class="w-4 h-4 accent-emerald-400 rounded" />
+            </div>
+
+            <!-- 3D Hair Volume Mode Selector -->
+            <div>
+              <span class="block text-[10px] font-semibold text-slate-300 mb-1">Gaya Volume Rambut 3D</span>
+              <div class="grid grid-cols-3 gap-1">
+                <button type="button" data-hairmode="auto" class="hairmode-btn py-1.5 px-1.5 rounded-lg text-[10px] font-semibold bg-emerald-500/20 border border-emerald-400 text-emerald-200">Auto 3D Skin</button>
+                <button type="button" data-hairmode="fluffy" class="hairmode-btn py-1.5 px-1.5 rounded-lg text-[10px] font-semibold bg-slate-900 border border-slate-700 text-slate-300">Poni Fluffy</button>
+                <button type="button" data-hairmode="hatonly" class="hairmode-btn py-1.5 px-1.5 rounded-lg text-[10px] font-semibold bg-slate-900 border border-slate-700 text-slate-300">Layer Hat Saja</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 pt-0.5">
+              <div>
+                <div class="flex justify-between text-[10px] mb-0.5">
+                  <span class="text-slate-300">Ayunan Poni</span>
+                  <span id="hairBounceVal" class="font-mono text-emerald-300">100%</span>
+                </div>
+                <input id="hairBounceRange" type="range" min="0" max="180" value="100" class="w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between text-[10px] mb-0.5">
+                  <span class="text-slate-300">Tebal 3D</span>
+                  <span id="hairDepthVal" class="font-mono text-emerald-300">100%</span>
+                </div>
+                <input id="hairDepthRange" type="range" min="50" max="160" value="100" class="w-full" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Eye Style & Geometry Fine-Tuning -->
+          <div class="rounded-xl bg-slate-900/75 border border-slate-800 p-3 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-slate-200">Gaya & Proporsi Mata 3D</span>
+              <label class="flex items-center gap-1.5 text-[10px] text-sky-300 cursor-pointer">
+                <input id="chkEyeShine" type="checkbox" checked class="w-3.5 h-3.5 accent-sky-400 rounded" />
+                <span>Kilau Anime</span>
+              </label>
+            </div>
+
+            <div class="grid grid-cols-4 gap-1">
+              <button type="button" data-eyestyle="auto" class="eyestyle-btn py-1.5 px-1.5 rounded-lg text-[10px] font-semibold bg-sky-500/20 border border-sky-400 text-sky-200">Auto Skin</button>
+              <button type="button" data-eyestyle="anime" class="eyestyle-btn py-1.5 px-1.5 rounded-lg text-[10px] font-semibold bg-slate-900 border border-slate-700 text-slate-300">Anime 2x2</button>
+              <button type="button" data-eyestyle="classic" class="eyestyle-btn py-1.5 px-1.5 rounded-lg text-[10px] font-semibold bg-slate-900 border border-slate-700 text-slate-300">Klasik 2x1</button>
+              <button type="button" data-eyestyle="chibi" class="eyestyle-btn py-1.5 px-1.5 rounded-lg text-[10px] font-semibold bg-slate-900 border border-slate-700 text-slate-300">Chibi Besar</button>
+            </div>
+
+            <div class="space-y-2 pt-1">
+              <div>
+                <div class="flex justify-between text-[10px] text-slate-300 mb-0.5">
+                  <span>Tinggi Posisi Mata</span>
+                  <span id="eyeYVal" class="font-mono text-sky-300">3.35 px</span>
+                </div>
+                <input id="eyeYRange" type="range" min="180" max="520" value="335" class="w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between text-[10px] text-slate-300 mb-0.5">
+                  <span>Jarak Kiri-Kanan Mata</span>
+                  <span id="eyeXVal" class="font-mono text-sky-300">1.95 px</span>
+                </div>
+                <input id="eyeXRange" type="range" min="120" max="275" value="195" class="w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between text-[10px] text-slate-300 mb-0.5">
+                  <span>Posisi Mulut Bicara</span>
+                  <span id="mouthYVal" class="font-mono text-sky-300">1.40 px</span>
+                </div>
+                <input id="mouthYRange" type="range" min="75" max="250" value="140" class="w-full" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-4 gap-1.5 pt-1">
+              <label class="block text-[10px] text-slate-300">
+                <span class="block mb-0.5 truncate">Iris Kiri</span>
+                <input id="irisColorPicker" type="color" value="#6b4448" class="w-full h-6 rounded cursor-pointer bg-transparent border-0" />
+              </label>
+              <label class="block text-[10px] text-slate-300">
+                <span class="block mb-0.5 truncate">Iris Kanan</span>
+                <input id="irisRightColorPicker" type="color" value="#6b4448" class="w-full h-6 rounded cursor-pointer bg-transparent border-0" />
+              </label>
+              <label class="block text-[10px] text-slate-300">
+                <span class="block mb-0.5 truncate">Kulit</span>
+                <input id="faceSkinColorPicker" type="color" value="#f3cfc0" class="w-full h-6 rounded cursor-pointer bg-transparent border-0" />
+              </label>
+              <label class="block text-[10px] text-slate-300">
+                <span class="block mb-0.5 truncate">Bibir</span>
+                <input id="mouthColorPicker" type="color" value="#e09098" class="w-full h-6 rounded cursor-pointer bg-transparent border-0" />
+              </label>
+            </div>
+
+            <div>
+              <span class="block text-[10px] font-semibold text-slate-400 mb-1">Ekspresi Cepat</span>
+              <div class="grid grid-cols-4 gap-1">
+                <button type="button" data-expr="auto" class="expr-btn py-1 px-1.5 rounded-lg text-[10px] font-semibold bg-sky-500/20 border border-sky-400 text-sky-200">Auto</button>
+                <button type="button" data-expr="happy" class="expr-btn py-1 px-1.5 rounded-lg text-[10px] font-semibold bg-slate-900 border border-slate-700 text-slate-300">Senang</button>
+                <button type="button" data-expr="wink" class="expr-btn py-1 px-1.5 rounded-lg text-[10px] font-semibold bg-slate-900 border border-slate-700 text-slate-300">Kedip 1</button>
+                <button type="button" data-expr="shock" class="expr-btn py-1 px-1.5 rounded-lg text-[10px] font-semibold bg-slate-900 border border-slate-700 text-slate-300">Kaget</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Lip-Sync Sensitivity -->
+          <div class="rounded-xl bg-slate-900/75 border border-slate-800 p-3 space-y-2">
+            <span class="block text-xs font-bold text-amber-300">Sensitivitas Mulut Bicara (Mic + Wajah)</span>
+            <div>
+              <div class="flex justify-between text-[10px] mb-0.5">
+                <span class="text-slate-300">Suara Mikrofon</span>
+                <span id="micGainVal" class="font-mono text-amber-300">140%</span>
+              </div>
+              <input id="micGainRange" type="range" min="40" max="300" value="140" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[10px] mb-0.5">
+                <span class="text-slate-300">Gerak Bibir Kamera</span>
+                <span id="faceMouthGainVal" class="font-mono text-sky-300">130%</span>
+              </div>
+              <input id="faceMouthGainRange" type="range" min="40" max="260" value="130" class="w-full" />
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 3: BACKGROUND ("DIMANA AJA") -->
+        <section id="tabPanel-bg" class="hidden space-y-3.5">
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-[11px] font-bold uppercase tracking-wider text-sky-300">Pilih Background Dimana Aja</span>
+              <span id="activeBgLabel" class="text-[11px] text-emerald-400 font-medium">Biru Gelap</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" data-bg="darkblue" class="bg-preset-btn rounded-xl p-2.5 border border-sky-400 bg-sky-500/20 text-left transition">
+                <div class="w-full h-6 rounded-lg bg-[#111927] border border-slate-700 mb-1"></div>
+                <span class="block text-xs font-semibold text-white">Biru Gelap</span>
+                <span class="block text-[10px] text-sky-300">Default Video</span>
+              </button>
+              <button type="button" data-bg="ar" class="bg-preset-btn rounded-xl p-2.5 border border-slate-700/80 bg-slate-900/70 hover:bg-slate-800/80 text-left transition">
+                <div class="w-full h-6 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-500 mb-1 flex items-center justify-center">
+                  <i data-lucide="video" class="w-3.5 h-3.5 text-white"></i>
+                </div>
+                <span class="block text-xs font-semibold text-white">Kamera AR Live</span>
+                <span class="block text-[10px] text-slate-400">Ruangan Aslimu</span>
+              </button>
+              <button type="button" data-bg="overworld" class="bg-preset-btn rounded-xl p-2.5 border border-slate-700/80 bg-slate-900/70 hover:bg-slate-800/80 text-left transition">
+                <div class="w-full h-6 rounded-lg bg-gradient-to-b from-sky-400 to-emerald-600 mb-1"></div>
+                <span class="block text-xs font-semibold text-white">Overworld 3D</span>
+                <span class="block text-[10px] text-slate-400">Rumput & Pohon</span>
+              </button>
+              <button type="button" data-bg="sunset" class="bg-preset-btn rounded-xl p-2.5 border border-slate-700/80 bg-slate-900/70 hover:bg-slate-800/80 text-left transition">
+                <div class="w-full h-6 rounded-lg bg-gradient-to-b from-orange-500 via-pink-600 to-indigo-900 mb-1"></div>
+                <span class="block text-xs font-semibold text-white">Pantai Sunset</span>
+                <span class="block text-[10px] text-slate-400">Pulau & Laut</span>
+              </button>
+              <button type="button" data-bg="nether" class="bg-preset-btn rounded-xl p-2.5 border border-slate-700/80 bg-slate-900/70 hover:bg-slate-800/80 text-left transition">
+                <div class="w-full h-6 rounded-lg bg-gradient-to-b from-red-950 via-red-700 to-orange-500 mb-1"></div>
+                <span class="block text-xs font-semibold text-white">Nether Fortress</span>
+                <span class="block text-[10px] text-slate-400">Lava Menyala</span>
+              </button>
+              <button type="button" data-bg="theend" class="bg-preset-btn rounded-xl p-2.5 border border-slate-700/80 bg-slate-900/70 hover:bg-slate-800/80 text-left transition">
+                <div class="w-full h-6 rounded-lg bg-gradient-to-b from-purple-950 via-slate-950 to-fuchsia-900 mb-1"></div>
+                <span class="block text-xs font-semibold text-white">The End Void</span>
+                <span class="block text-[10px] text-slate-400">Pilar Obsidian</span>
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-200 mb-1">Upload Foto / Video Background Sendiri</label>
+            <label for="bgFileInput" class="cursor-pointer flex items-center gap-3 rounded-xl border-2 border-dashed border-emerald-400/40 hover:border-emerald-400 bg-slate-900/60 hover:bg-slate-900/90 p-2.5 transition">
+              <input id="bgFileInput" type="file" accept="image/*,video/*" class="hidden" />
+              <div class="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">
+                <i data-lucide="folder-up" class="w-4 h-4"></i>
+              </div>
+              <div>
+                <p class="text-xs font-semibold text-white">Pilih Gambar (.jpg/.png) atau Video (.mp4)</p>
+                <p class="text-[10px] text-slate-400">Taruh karaktermu di lokasi mana saja</p>
+              </div>
+            </label>
+          </div>
+
+          <div>
+            <label for="bgUrlInput" class="block text-xs font-semibold text-slate-300 mb-1">Tempel Link URL Gambar Background</label>
+            <div class="flex gap-1.5">
+              <input id="bgUrlInput" type="url" placeholder="https://.../background.jpg" class="flex-1 rounded-xl bg-slate-900/80 border border-slate-700/80 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-400" />
+              <button id="btnApplyBgUrl" type="button" class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition shrink-0">
+                Pasang
+              </button>
+            </div>
+          </div>
+
+          <div class="rounded-xl bg-slate-900/75 border border-slate-800 p-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-slate-200">Warna Solid & Chroma Key OBS</span>
+              <input id="bgColorPicker" type="color" value="#111927" class="w-8 h-7 rounded cursor-pointer bg-transparent border-0" />
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" data-solid="#111927" class="solid-color-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#111927] border border-sky-400/50 text-sky-200">Biru Gelap</button>
+              <button type="button" data-solid="#00ff00" class="solid-color-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-green-600/30 border border-green-400/50 text-green-300">Green Screen</button>
+              <button type="button" data-solid="#0047ab" class="solid-color-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-blue-700/30 border border-blue-400/50 text-blue-200">Blue Screen</button>
+              <button type="button" data-solid="#0b101b" class="solid-color-btn px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-900 border border-slate-600 text-slate-200">Hitam Studio</button>
+            </div>
+            <label class="flex items-center justify-between pt-1 cursor-pointer">
+              <span class="text-xs text-slate-300">Tampilkan Grid Lantai 3D</span>
+              <input id="chkShowFloorGrid" type="checkbox" class="w-4 h-4 accent-sky-400 rounded" />
+            </label>
+          </div>
+        </section>
+
+        <!-- TAB 4: CAMERA FRAMING & MOTION TRACKING -->
+        <section id="tabPanel-motion" class="hidden space-y-3.5">
+          <div>
+            <span class="block text-[11px] font-bold uppercase tracking-wider text-sky-300 mb-1.5">Mode Framing Kamera 3D</span>
+            <div class="grid grid-cols-2 gap-2">
+              <button id="btnModeVtuber" type="button" class="py-2 px-2.5 rounded-xl text-xs font-semibold border border-sky-400 bg-sky-500/20 text-sky-200 text-left">
+                <span class="block">VTuber Close-Up</span>
+                <span class="block text-[10px] text-slate-300 font-normal">Fokus wajah, rambut & tangan</span>
+              </button>
+              <button id="btnModeFullBody" type="button" class="py-2 px-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-900/70 text-slate-300 hover:bg-slate-800 text-left">
+                <span class="block">Seluruh Badan</span>
+                <span class="block text-[10px] text-slate-400 font-normal">Kepala, tangan hingga kaki</span>
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label for="cameraDeviceSelect" class="block text-xs font-semibold text-slate-300 mb-1">Pilih Perangkat Webcam</label>
+            <select id="cameraDeviceSelect" class="w-full rounded-xl bg-slate-900/90 border border-slate-700/80 px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-400">
+              <option value="">Kamera Utama (Default)</option>
+            </select>
+          </div>
+
+          <div class="rounded-xl bg-slate-900/75 border border-slate-800 p-3 space-y-2.5">
+            <label class="flex items-center justify-between cursor-pointer">
+              <div>
+                <span class="block text-xs font-semibold text-white">Mode Cermin (Mirror)</span>
+                <span class="block text-[10px] text-slate-400">Tangan kanan di layar sesuai bayangan cermin</span>
+              </div>
+              <input id="chkMirrorMode" type="checkbox" checked class="w-4 h-4 accent-sky-400 rounded" />
+            </label>
+
+            <label class="flex items-center justify-between cursor-pointer">
+              <div>
+                <span class="block text-xs font-semibold text-white">Sendi Siku & Tangan Lentur</span>
+                <span class="block text-[10px] text-slate-400">Tangan mengarah natural ke kamera saat diangkat</span>
+              </div>
+              <input id="chkBendJoints" type="checkbox" checked class="w-4 h-4 accent-sky-400 rounded" />
+            </label>
+
+            <label class="flex items-center justify-between cursor-pointer">
+              <div>
+                <span class="block text-xs font-semibold text-white">Ikuti Gerak Badan (Lean & Geser)</span>
+                <span class="block text-[10px] text-slate-400">Badan ikut condong kanan-kiri saat duduk/berdiri</span>
+              </div>
+              <input id="chkRootMotion" type="checkbox" checked class="w-4 h-4 accent-sky-400 rounded" />
+            </label>
+          </div>
+
+          <div class="rounded-xl bg-slate-900/75 border border-slate-800 p-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <label for="smoothingRange" class="text-xs font-semibold text-slate-200">Kehalusan Gerak (Smoothing)</label>
+              <span id="smoothingVal" class="text-xs font-mono text-sky-300">30%</span>
+            </div>
+            <input id="smoothingRange" type="range" min="8" max="85" value="30" class="w-full" />
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-semibold text-slate-200">Pose Demo (Saat Webcam Mati)</span>
+              <button id="btnResetCameraView" type="button" class="text-[11px] text-sky-400 hover:text-sky-300">Reset Kamera 3D</button>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button type="button" data-demo="vtuber" class="demo-mode-btn px-2.5 py-2 rounded-xl text-xs font-medium bg-sky-500/20 border border-sky-400 text-sky-200">VTuber Bicara</button>
+              <button type="button" data-demo="wave" class="demo-mode-btn px-2.5 py-2 rounded-xl text-xs font-medium bg-slate-900/80 border border-slate-700 text-slate-300 hover:bg-slate-800">Melambai Dua Tangan</button>
+              <button type="button" data-demo="dance" class="demo-mode-btn px-2.5 py-2 rounded-xl text-xs font-medium bg-slate-900/80 border border-slate-700 text-slate-300 hover:bg-slate-800">Joget Full-Body</button>
+              <button type="button" data-demo="run" class="demo-mode-btn px-2.5 py-2 rounded-xl text-xs font-medium bg-slate-900/80 border border-slate-700 text-slate-300 hover:bg-slate-800">Lari Sprint</button>
+              <button type="button" data-demo="combat" class="demo-mode-btn px-2.5 py-2 rounded-xl text-xs font-medium bg-slate-900/80 border border-slate-700 text-slate-300 hover:bg-slate-800">Aksi Pedang</button>
+              <button type="button" data-demo="squat" class="demo-mode-btn px-2.5 py-2 rounded-xl text-xs font-medium bg-slate-900/80 border border-slate-700 text-slate-300 hover:bg-slate-800">Squat & Lompat</button>
+              <button type="button" data-demo="idle" class="demo-mode-btn col-span-2 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-slate-900/80 border border-slate-700 text-slate-300 hover:bg-slate-800">Diam Bernapas</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </aside>
+
+    <!-- Toast Notification Banner -->
+    <div id="toastBanner" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 glass-panel rounded-xl px-4 py-2.5 text-xs font-medium text-white flex items-center gap-2 shadow-2xl pointer-events-none">
+      <span id="toastDot" class="w-2 h-2 rounded-full bg-sky-400"></span>
+      <span id="toastMessage">Siap!</span>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ---------- CENTRAL STATE ----------
+      const state = {
+        cameraActive: false,
+        holisticReady: false,
+        cameraStarting: false,
+        micActive: false,
+        framingMode: 'vtuber',
+        mirrorMode: true,
+        bendJoints: true,
+        rootMotion: true,
+        smoothing: 0.30,
+        slimArms: true,
+        showOuterLayer: true,
+        autoCleanOpaqueSkin: true,
+        cleanTolerance: 38,
+        customFace: true,
+        eyeStyleMode: 'auto',
+        eyeShine: true,
+        expressionPreset: 'auto',
+        hairPhysics: true,
+        hairVolumeMode: 'auto', // 'auto' (uses Hat + auto-3D base hair fallback!), 'fluffy' (adds lush layered 3D bangs), 'hatonly'
+        hairBounce: 1.0,
+        hairDepth: 1.0,
+        micGain: 1.4,
+        faceMouthGain: 1.3,
+        heldItem: 'none',
+        bgMode: 'darkblue',
+        solidColor: '#111927',
+        showFloorGrid: false,
+        demoMode: 'vtuber',
+        pipMinimized: false,
+        drawerOpen: window.innerWidth >= 768,
+        hudHidden: false,
+        activeSkinName: 'Maroon VTuber (Video)',
+        faceLayout: {
+          eyeY: 3.35,
+          eyeX: 1.95,
+          eyeW: 2.05,
+          eyeH: 1.55,
+          pupilW: 1.08,
+          pupilH: 1.48,
+          mouthY: 1.40,
+          mouthW: 1.85,
+          detectedStyleLabel: 'Anime 2x2',
+          hairRGB: [74, 37, 29],
+          skinRGB: [243, 207, 192],
+          healedPixels: []
+        },
+        faceColors: {
+          skin: '#f3cfc0',
+          sclera: '#f7f3ef',
+          irisL: '#6b4448',
+          irisR: '#6b4448',
+          brow: '#3a1d1c',
+          mouth: '#e09098'
+        },
+        faceState: {
+          blinkL: 0, blinkR: 0, targetBlinkL: 0, targetBlinkR: 0,
+          gazeX: 0, gazeY: 0, targetGazeX: 0, targetGazeY: 0,
+          browRaise: 0, targetBrowRaise: 0,
+          micMouth: 0, faceMouth: 0, mouthOpen: 0, smile: 0
+        },
+        calib: { needsCalib: true, yaw0: 0, pitch0: 0, roll0: 0, hipX0: 0.5, hipY0: 0.6 },
+        lastTrackTime: 0,
+        recording: false
+      };
+
+      try { localStorage.getItem('minecap_vtuber_v4'); } catch (e) {}
+
+      // ---------- TOAST ----------
+      let toastTimer = null;
+      function showToast(msg, tone) {
+        const banner = document.getElementById('toastBanner');
+        const msgEl = document.getElementById('toastMessage');
+        const dotEl = document.getElementById('toastDot');
+        if (!banner || !msgEl || !dotEl) return;
+        msgEl.textContent = msg;
+        dotEl.className = 'w-2 h-2 rounded-full ' + (
+          tone === 'error' ? 'bg-rose-400' : tone === 'success' ? 'bg-emerald-400' : 'bg-sky-400'
+        );
+        banner.classList.remove('hidden');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { banner.classList.add('hidden'); }, 3500);
+      }
+
+      // ---------- 64x64 CANVASES ----------
+      const rawSkinCanvas = document.createElement('canvas');
+      rawSkinCanvas.width = 64; rawSkinCanvas.height = 64;
+      const rawSkinCtx = rawSkinCanvas.getContext('2d', { willReadFrequently: true });
+
+      const skinCanvas = document.createElement('canvas');
+      skinCanvas.width = 64; skinCanvas.height = 64;
+      const skinCtx = skinCanvas.getContext('2d', { willReadFrequently: true });
+
+      const renderSkinCanvas = document.createElement('canvas');
+      renderSkinCanvas.width = 64; renderSkinCanvas.height = 64;
+      const renderSkinCtx = renderSkinCanvas.getContext('2d', { willReadFrequently: true });
+
+      function fillRectPx(ctx, x, y, w, h, color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y, w, h);
+      }
+
+      function fillNoiseBox(ctx, ox, oy, dx, dy, dz, baseHex, variation) {
+        const faces = [
+          [ox + dz, oy, dx, dz, 1.06],
+          [ox + dz + dx, oy, dx, dz, 0.78],
+          [ox, oy + dz, dz, dy, 0.90],
+          [ox + dz, oy + dz, dx, dy, 1.00],
+          [ox + dz + dx, oy + dz, dz, dy, 0.92],
+          [ox + dz + dx + dz, oy + dz, dx, dy, 0.85]
+        ];
+        const rBase = parseInt(baseHex.slice(1, 3), 16);
+        const gBase = parseInt(baseHex.slice(3, 5), 16);
+        const bBase = parseInt(baseHex.slice(5, 7), 16);
+
+        for (let f = 0; f < faces.length; f++) {
+          const fx = faces[f][0], fy = faces[f][1], fw = faces[f][2], fh = faces[f][3], shade = faces[f][4];
+          for (let py = 0; py < fh; py++) {
+            for (let px = 0; px < fw; px++) {
+              const jitter = (((px * 37 + py * 17 + f * 13) % 9) - 4) * variation;
+              const r = Math.max(0, Math.min(255, Math.round(rBase * shade + jitter)));
+              const g = Math.max(0, Math.min(255, Math.round(gBase * shade + jitter)));
+              const b = Math.max(0, Math.min(255, Math.round(bBase * shade + jitter)));
+              ctx.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
+              ctx.fillRect(fx + px, fy + py, 1, 1);
+            }
+          }
+        }
+      }
+
+      // ---------- PRESET SKINS ----------
+      const PRESET_SKINS = [
+        {
+          id: 'niam',
+          name: 'Maroon VTuber (Video)',
+          slim: true,
+          swatch: ['#6e222a', '#4a251d'],
+          draw: function (ctx) {
+            ctx.clearRect(0, 0, 64, 64);
+            fillNoiseBox(ctx, 0, 0, 8, 8, 8, '#f3cfc0', 2);
+            // Rich shaded brown base hair crown & sides
+            fillNoiseBox(ctx, 0, 0, 8, 3, 8, '#46221a', 3);
+            fillRectPx(ctx, 0, 8, 8, 5, '#3f1e17');
+            fillRectPx(ctx, 16, 8, 8, 5, '#3f1e17');
+            fillRectPx(ctx, 24, 8, 8, 7, '#381a14');
+            fillRectPx(ctx, 8, 8, 8, 3, '#46221a');
+            fillRectPx(ctx, 8, 11, 1, 2, '#432018');
+            fillRectPx(ctx, 15, 11, 1, 2, '#432018');
+            fillRectPx(ctx, 8, 13, 1, 1, '#eab8ad');
+            fillRectPx(ctx, 15, 13, 1, 1, '#eab8ad');
+            // 2x2 Anime Eyes + Mouth
+            fillRectPx(ctx, 9, 12, 2, 2, '#f7f2ee');
+            fillRectPx(ctx, 10, 12, 1, 2, '#6b4448');
+            fillRectPx(ctx, 13, 12, 2, 2, '#f7f2ee');
+            fillRectPx(ctx, 13, 12, 1, 2, '#6b4448');
+            fillRectPx(ctx, 11, 14, 2, 1, '#e09098');
+
+            // 3D Volumetric Layered Hair on Hat (32,0) — Sculpted anime bangs & temple locks like @niam.dll!
+            fillNoiseBox(ctx, 32, 0, 8, 2, 8, '#532920', 3);
+            const bangProfile = [5, 4, 3, 4, 4, 3, 4, 5];
+            const bangColors = ['#4b241c', '#592c22', '#50271e', '#5d2f24', '#52281f', '#5b2d23', '#4e251d', '#47221a'];
+            for (let col = 0; col < 8; col++) {
+              const len = bangProfile[col];
+              for (let row = 0; row < len; row++) {
+                ctx.fillStyle = (row === 0) ? '#5e3026' : (row === len - 1 ? '#411e17' : bangColors[col]);
+                ctx.fillRect(40 + col, 8 + row, 1, 1);
+              }
+            }
+            // Side & back 3D hair locks
+            fillNoiseBox(ctx, 32, 0, 8, 5, 8, '#4c251d', 2);
+            // Re-carve open face window below the sculpted bangs!
+            ctx.clearRect(40, 8, 8, 8);
+            for (let col = 0; col < 8; col++) {
+              const len = bangProfile[col];
+              for (let row = 0; row < len; row++) {
+                ctx.fillStyle = (row === 0) ? '#5e3026' : (row === len - 1 ? '#411e17' : bangColors[col]);
+                ctx.fillRect(40 + col, 8 + row, 1, 1);
+              }
+            }
+            // Temple side-locks framing cheeks (cols 0 and 7 hang down 6 rows, side faces hang softly)
+            fillRectPx(ctx, 38, 13, 2, 2, '#4a241c');
+            fillRectPx(ctx, 48, 13, 2, 2, '#4a241c');
+
+            // Maroon Hoodie
+            fillNoiseBox(ctx, 16, 16, 8, 12, 4, '#5e1d24', 3);
+            fillRectPx(ctx, 22, 20, 4, 6, '#1c1014');
+            fillRectPx(ctx, 21, 36, 1, 6, '#822b35');
+            fillRectPx(ctx, 26, 36, 1, 6, '#822b35');
+            fillRectPx(ctx, 22, 37, 1, 4, '#9e3b46');
+            fillRectPx(ctx, 25, 37, 1, 4, '#9e3b46');
+            fillRectPx(ctx, 20, 45, 8, 3, '#4a151b');
+
+            fillNoiseBox(ctx, 40, 16, 3, 12, 4, '#6b222a', 3);
+            fillRectPx(ctx, 47, 16, 3, 4, '#4d171d');
+            fillRectPx(ctx, 48, 17, 1, 2, '#f3cfc0');
+            fillRectPx(ctx, 40, 41, 14, 3, '#7c2932');
+
+            fillNoiseBox(ctx, 32, 48, 3, 12, 4, '#6b222a', 3);
+            fillRectPx(ctx, 39, 48, 3, 4, '#4d171d');
+            fillRectPx(ctx, 40, 49, 1, 2, '#f3cfc0');
+            fillRectPx(ctx, 48, 57, 14, 3, '#7c2932');
+
+            fillNoiseBox(ctx, 0, 16, 4, 12, 4, '#1f2028', 2);
+            fillRectPx(ctx, 0, 29, 16, 3, '#6b222a');
+            fillNoiseBox(ctx, 16, 48, 4, 12, 4, '#1f2028', 2);
+            fillRectPx(ctx, 16, 61, 16, 3, '#6b222a');
+          }
+        },
+        {
+          id: 'steve',
+          name: 'Steve Klasik',
+          slim: false,
+          swatch: ['#0099a8', '#3c449c'],
+          draw: function (ctx) {
+            ctx.clearRect(0, 0, 64, 64);
+            fillNoiseBox(ctx, 0, 0, 8, 8, 8, '#b9855c', 3);
+            fillNoiseBox(ctx, 0, 0, 8, 2, 8, '#3b2614', 2);
+            fillRectPx(ctx, 0, 8, 8, 3, '#3b2614');
+            fillRectPx(ctx, 16, 8, 8, 3, '#3b2614');
+            fillRectPx(ctx, 24, 8, 8, 6, '#3b2614');
+            fillRectPx(ctx, 8, 8, 8, 2, '#3b2614');
+            fillRectPx(ctx, 9, 11, 2, 1, '#ffffff');
+            fillRectPx(ctx, 10, 11, 1, 1, '#493699');
+            fillRectPx(ctx, 13, 11, 2, 1, '#ffffff');
+            fillRectPx(ctx, 13, 11, 1, 1, '#493699');
+            fillRectPx(ctx, 11, 12, 2, 1, '#9c6744');
+            fillRectPx(ctx, 10, 13, 4, 2, '#4a2e1b');
+            fillNoiseBox(ctx, 16, 16, 8, 12, 4, '#0099a8', 3);
+            fillRectPx(ctx, 22, 20, 4, 2, '#b9855c');
+            fillNoiseBox(ctx, 40, 16, 4, 12, 4, '#b9855c', 2);
+            fillNoiseBox(ctx, 40, 16, 4, 4, 4, '#0099a8', 2);
+            fillNoiseBox(ctx, 32, 48, 4, 12, 4, '#b9855c', 2);
+            fillNoiseBox(ctx, 32, 48, 4, 4, 4, '#0099a8', 2);
+            fillNoiseBox(ctx, 0, 16, 4, 12, 4, '#3c449c', 3);
+            fillRectPx(ctx, 0, 30, 16, 2, '#52525b');
+            fillNoiseBox(ctx, 16, 48, 4, 12, 4, '#3c449c', 3);
+            fillRectPx(ctx, 16, 62, 16, 2, '#52525b');
+          }
+        },
+        {
+          id: 'alex',
+          name: 'Alex Explorer',
+          slim: true,
+          swatch: ['#d97736', '#558540'],
+          draw: function (ctx) {
+            ctx.clearRect(0, 0, 64, 64);
+            fillNoiseBox(ctx, 0, 0, 8, 8, 8, '#f0c4a0', 2);
+            fillNoiseBox(ctx, 0, 0, 8, 2, 8, '#c96a2c', 3);
+            fillRectPx(ctx, 8, 8, 8, 2, '#c96a2c');
+            fillRectPx(ctx, 0, 8, 8, 4, '#c96a2c');
+            fillRectPx(ctx, 16, 8, 8, 4, '#c96a2c');
+            fillRectPx(ctx, 24, 8, 8, 7, '#c96a2c');
+            fillNoiseBox(ctx, 32, 0, 8, 4, 8, '#d47432', 3);
+            ctx.clearRect(40, 8, 8, 8);
+            const alexBangs = [4, 4, 3, 2, 2, 3, 3, 4];
+            for (let c = 0; c < 8; c++) fillRectPx(ctx, 40 + c, 8, 1, alexBangs[c], '#d47432');
+            fillRectPx(ctx, 9, 12, 2, 1, '#ffffff');
+            fillRectPx(ctx, 10, 12, 1, 1, '#2f7a3e');
+            fillRectPx(ctx, 13, 12, 2, 1, '#ffffff');
+            fillRectPx(ctx, 13, 12, 1, 1, '#2f7a3e');
+            fillRectPx(ctx, 11, 14, 2, 1, '#d98a76');
+            fillNoiseBox(ctx, 16, 16, 8, 12, 4, '#558540', 3);
+            fillRectPx(ctx, 16, 29, 24, 2, '#5c3c24');
+            fillNoiseBox(ctx, 40, 16, 3, 12, 4, '#f0c4a0', 2);
+            fillNoiseBox(ctx, 40, 16, 3, 3, 4, '#558540', 2);
+            fillNoiseBox(ctx, 32, 48, 3, 12, 4, '#f0c4a0', 2);
+            fillNoiseBox(ctx, 32, 48, 3, 3, 4, '#558540', 2);
+            fillNoiseBox(ctx, 0, 16, 4, 12, 4, '#6e5239', 2);
+            fillRectPx(ctx, 0, 28, 16, 4, '#3f3b37');
+            fillNoiseBox(ctx, 16, 48, 4, 12, 4, '#6e5239', 2);
+            fillRectPx(ctx, 16, 60, 16, 4, '#3f3b37');
+          }
+        },
+        {
+          id: 'cyber',
+          name: 'Cyber Heterochromia',
+          slim: true,
+          swatch: ['#06b6d4', '#f43f5e'],
+          draw: function (ctx) {
+            ctx.clearRect(0, 0, 64, 64);
+            fillNoiseBox(ctx, 0, 0, 8, 8, 8, '#f1d2c4', 2);
+            fillNoiseBox(ctx, 0, 0, 8, 2, 8, '#1e293b', 2);
+            fillRectPx(ctx, 0, 8, 8, 5, '#0f172a');
+            fillRectPx(ctx, 16, 8, 8, 5, '#0f172a');
+            fillRectPx(ctx, 24, 8, 8, 7, '#0f172a');
+            fillNoiseBox(ctx, 32, 0, 8, 4, 8, '#1e293b', 2);
+            ctx.clearRect(40, 8, 8, 8);
+            const cyBangs = [5, 4, 3, 4, 3, 3, 4, 5];
+            for (let c = 0; c < 8; c++) fillRectPx(ctx, 40 + c, 8, 1, cyBangs[c], '#1e293b');
+            fillRectPx(ctx, 40, 12, 1, 1, '#22d3ee');
+            fillRectPx(ctx, 47, 12, 1, 1, '#fb7185');
+            fillRectPx(ctx, 9, 12, 2, 2, '#ffffff');
+            fillRectPx(ctx, 10, 12, 1, 2, '#06b6d4');
+            fillRectPx(ctx, 13, 12, 2, 2, '#ffffff');
+            fillRectPx(ctx, 13, 12, 1, 2, '#e11d48');
+            fillRectPx(ctx, 11, 14, 2, 1, '#e09098');
+            fillNoiseBox(ctx, 16, 16, 8, 12, 4, '#0f172a', 2);
+            fillRectPx(ctx, 22, 21, 4, 5, '#06b6d4');
+            fillRectPx(ctx, 21, 36, 1, 7, '#22d3ee');
+            fillRectPx(ctx, 26, 36, 1, 7, '#fb7185');
+            fillNoiseBox(ctx, 40, 16, 3, 12, 4, '#111827', 2);
+            fillRectPx(ctx, 40, 42, 14, 2, '#06b6d4');
+            fillRectPx(ctx, 48, 17, 1, 2, '#f1d2c4');
+            fillNoiseBox(ctx, 32, 48, 3, 12, 4, '#111827', 2);
+            fillRectPx(ctx, 48, 58, 14, 2, '#fb7185');
+            fillRectPx(ctx, 40, 49, 1, 2, '#f1d2c4');
+            fillNoiseBox(ctx, 0, 16, 4, 12, 4, '#090d16', 2);
+            fillNoiseBox(ctx, 16, 48, 4, 12, 4, '#090d16', 2);
+          }
+        },
+        {
+          id: 'creeper',
+          name: 'Creeper Gamer',
+          slim: false,
+          swatch: ['#22c55e', '#14532d'],
+          draw: function (ctx) {
+            ctx.clearRect(0, 0, 64, 64);
+            fillNoiseBox(ctx, 0, 0, 8, 8, 8, '#f0c8a8', 2);
+            fillNoiseBox(ctx, 0, 0, 8, 3, 8, '#27272a', 2);
+            fillNoiseBox(ctx, 32, 0, 8, 4, 8, '#27272a', 2);
+            ctx.clearRect(40, 8, 8, 8);
+            for (let c = 0; c < 8; c++) fillRectPx(ctx, 40 + c, 8, 1, 3 + (c % 2), '#27272a');
+            fillRectPx(ctx, 9, 12, 2, 2, '#ffffff');
+            fillRectPx(ctx, 10, 12, 1, 2, '#16a34a');
+            fillRectPx(ctx, 13, 12, 2, 2, '#ffffff');
+            fillRectPx(ctx, 13, 12, 1, 2, '#16a34a');
+            fillRectPx(ctx, 11, 14, 2, 1, '#d98a76');
+            fillNoiseBox(ctx, 16, 16, 8, 12, 4, '#38a149', 4);
+            fillRectPx(ctx, 21, 22, 2, 2, '#111827');
+            fillRectPx(ctx, 25, 22, 2, 2, '#111827');
+            fillRectPx(ctx, 23, 24, 2, 3, '#111827');
+            fillNoiseBox(ctx, 40, 16, 4, 12, 4, '#38a149', 4);
+            fillRectPx(ctx, 40, 30, 16, 2, '#f0c8a8');
+            fillNoiseBox(ctx, 32, 48, 4, 12, 4, '#38a149', 4);
+            fillRectPx(ctx, 32, 62, 16, 2, '#f0c8a8');
+            fillNoiseBox(ctx, 0, 16, 4, 12, 4, '#1e293b', 2);
+            fillNoiseBox(ctx, 16, 48, 4, 12, 4, '#1e293b', 2);
+          }
+        },
+        {
+          id: 'knight',
+          name: 'Diamond Knight',
+          slim: false,
+          swatch: ['#38bdf8', '#fbbf24'],
+          draw: function (ctx) {
+            ctx.clearRect(0, 0, 64, 64);
+            fillNoiseBox(ctx, 0, 0, 8, 8, 8, '#ebd0bf', 2);
+            fillNoiseBox(ctx, 32, 0, 8, 4, 8, '#22d3ee', 4);
+            ctx.clearRect(40, 8, 8, 8);
+            for (let c = 0; c < 8; c++) fillRectPx(ctx, 40 + c, 8, 1, (c === 0 || c === 7) ? 5 : 2, '#22d3ee');
+            fillRectPx(ctx, 43, 9, 2, 2, '#fbbf24');
+            fillRectPx(ctx, 9, 12, 2, 2, '#ffffff');
+            fillRectPx(ctx, 10, 12, 1, 2, '#0284c7');
+            fillRectPx(ctx, 13, 12, 2, 2, '#ffffff');
+            fillRectPx(ctx, 13, 12, 1, 2, '#0284c7');
+            fillRectPx(ctx, 11, 14, 2, 1, '#d98a76');
+            fillNoiseBox(ctx, 16, 16, 8, 12, 4, '#0ea5e9', 4);
+            fillRectPx(ctx, 16, 29, 24, 2, '#f59e0b');
+            fillNoiseBox(ctx, 40, 16, 4, 12, 4, '#0284c7', 3);
+            fillNoiseBox(ctx, 32, 48, 4, 12, 4, '#0284c7', 3);
+            fillNoiseBox(ctx, 0, 16, 4, 12, 4, '#334155', 3);
+            fillNoiseBox(ctx, 16, 48, 4, 12, 4, '#334155', 3);
+          }
+        },
+        {
+          id: 'enderman',
+          name: 'Enderman Suit',
+          slim: true,
+          swatch: ['#18181b', '#d946ef'],
+          draw: function (ctx) {
+            ctx.clearRect(0, 0, 64, 64);
+            fillNoiseBox(ctx, 0, 0, 8, 8, 8, '#14141b', 2);
+            fillNoiseBox(ctx, 32, 0, 8, 4, 8, '#1f1f29', 2);
+            ctx.clearRect(40, 8, 8, 8);
+            for (let c = 0; c < 8; c++) fillRectPx(ctx, 40 + c, 8, 1, 3 + ((c + 1) % 2), '#1f1f29');
+            fillRectPx(ctx, 8, 12, 3, 1, '#f5d0fe');
+            fillRectPx(ctx, 9, 12, 1, 1, '#c026d3');
+            fillRectPx(ctx, 13, 12, 3, 1, '#f5d0fe');
+            fillRectPx(ctx, 14, 12, 1, 1, '#c026d3');
+            fillNoiseBox(ctx, 16, 16, 8, 12, 4, '#18181b', 2);
+            fillRectPx(ctx, 22, 20, 4, 7, '#f8fafc');
+            fillRectPx(ctx, 23, 21, 2, 6, '#c026d3');
+            fillNoiseBox(ctx, 40, 16, 3, 12, 4, '#18181b', 2);
+            fillNoiseBox(ctx, 32, 48, 3, 12, 4, '#18181b', 2);
+            fillNoiseBox(ctx, 0, 16, 4, 12, 4, '#141418', 2);
+            fillNoiseBox(ctx, 16, 48, 4, 12, 4, '#141418', 2);
+          }
+        }
+      ];
+
+      // ---------- SMART 8x8 FACE & HAIR DETECTOR ----------
+      function rgbToHex(r, g, b) {
+        return '#' + [r, g, b].map(function (v) {
+          const s = Math.max(0, Math.min(255, Math.round(v))).toString(16);
+          return s.length === 1 ? '0' + s : s;
+        }).join('');
+      }
+      function colorDist(a, b) {
+        const dr = a[0] - b[0], dg = a[1] - b[1], db = a[2] - b[2];
+        return Math.sqrt(dr * dr + dg * dg + db * db);
+      }
+      function luminance(rgb) { return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]; }
+      function saturation(rgb) {
+        const mx = Math.max(rgb[0], rgb[1], rgb[2]), mn = Math.min(rgb[0], rgb[1], rgb[2]);
+        return mx === 0 ? 0 : (mx - mn) / mx;
+      }
+
+      function analyzeAndAdaptSkinFace(imgDataArr) {
+        function pxAt(x, y) {
+          const idx = (y * 64 + x) * 4;
+          return [imgDataArr[idx], imgDataArr[idx + 1], imgDataArr[idx + 2], imgDataArr[idx + 3]];
+        }
+
+        // 1. Detect Hair Color from Hat top/bangs OR Base Head top (8..15, 0..7)
+        const hairSamples = [];
+        for (let x = 41; x <= 46; x++) {
+          const p = pxAt(x, 8);
+          if (p[3] > 120) hairSamples.push(p);
+        }
+        if (!hairSamples.length) {
+          for (let y = 2; y <= 5; y++) {
+            for (let x = 10; x <= 13; x++) {
+              const p = pxAt(x, y);
+              if (p[3] > 120) hairSamples.push(p);
+            }
+          }
+        }
+        let hR = 64, hG = 36, hB = 28;
+        if (hairSamples.length) {
+          hR = hairSamples.reduce(function (s, p) { return s + p[0]; }, 0) / hairSamples.length;
+          hG = hairSamples.reduce(function (s, p) { return s + p[1]; }, 0) / hairSamples.length;
+          hB = hairSamples.reduce(function (s, p) { return s + p[2]; }, 0) / hairSamples.length;
+        }
+        const hairRGB = [hR, hG, hB];
+        state.faceLayout.hairRGB = hairRGB;
+
+        // 2. Medoid Face Skin Tone
+        const skinCandidates = [];
+        const candidateCoords = [
+          [11, 11], [12, 11], [11, 12], [12, 12], [11, 13], [12, 13],
+          [9, 14], [10, 14], [13, 14], [14, 14],
+          [10, 15], [11, 15], [12, 15], [13, 15], [9, 13], [14, 13]
+        ];
+        for (let i = 0; i < candidateCoords.length; i++) {
+          const p = pxAt(candidateCoords[i][0], candidateCoords[i][1]);
+          if (luminance(p) > 232 && saturation(p) < 0.12) continue;
+          skinCandidates.push(p);
+        }
+        let skinRGB = [243, 207, 192];
+        let bestScore = Infinity;
+        for (let i = 0; i < skinCandidates.length; i++) {
+          let score = 0;
+          const dists = [];
+          for (let j = 0; j < skinCandidates.length; j++) dists.push(colorDist(skinCandidates[i], skinCandidates[j]));
+          dists.sort(function (a, b) { return a - b; });
+          const k = Math.max(3, Math.floor(dists.length * 0.6));
+          for (let m = 0; m < k; m++) score += dists[m];
+          if (score < bestScore) { bestScore = score; skinRGB = skinCandidates[i]; }
+        }
+        state.faceLayout.skinRGB = skinRGB;
+        const skinLum = luminance(skinRGB);
+
+        // 3. Lowest front bangs row in center forehead (cols 2..5)
+        let centerBangBottomRow = 1;
+        for (let col = 2; col <= 5; col++) {
+          for (let row = 0; row <= 4; row++) {
+            if (pxAt(40 + col, 8 + row)[3] > 90) {
+              centerBangBottomRow = Math.max(centerBangBottomRow, row);
+            }
+          }
+        }
+
+        // 4. Scan Eyes (Sclera + Dual-Side Iris)
+        let scleraPixels = [], irisRightCandidates = [], irisLeftCandidates = [];
+        let eyeRowsHit = {}, eyeColsHit = [], healedList = [];
+
+        for (let row = 2; row <= 6; row++) {
+          const py = 8 + row;
+          for (let col = 0; col < 8; col++) {
+            const px = 8 + col;
+            const p = pxAt(px, py);
+            const dSkin = colorDist(p, skinRGB);
+            const dHair = colorDist(p, hairRGB);
+            const lum = luminance(p);
+
+            if ((col === 0 || col === 7) && dHair < 26 && dSkin > 32 && row <= 4) continue;
+
+            const isSclera = (row <= 5) && (
+              (lum > 222 && saturation(p) < 0.22 && dSkin > 22) ||
+              (skinLum < 55 && lum > skinLum + 75)
+            );
+            const isIris = !isSclera && (row >= 3 && row <= 5) && ((col >= 1 && col <= 2) || (col >= 5 && col <= 6)) && (
+              (dSkin > 34 && (dHair > 16 || row >= 4)) ||
+              (skinLum < 55 && saturation(p) > 0.35 && lum > 40)
+            );
+
+            if (isSclera) {
+              scleraPixels.push({ col: col, row: row, rgb: p });
+              eyeRowsHit[row] = (eyeRowsHit[row] || 0) + 1;
+              eyeColsHit.push(col);
+              healedList.push([px, py]);
+            } else if (isIris) {
+              if (col <= 3) irisRightCandidates.push({ col: col, row: row, rgb: p, contrast: dSkin + saturation(p) * 50 });
+              else irisLeftCandidates.push({ col: col, row: row, rgb: p, contrast: dSkin + saturation(p) * 50 });
+              eyeRowsHit[row] = (eyeRowsHit[row] || 0) + 1;
+              eyeColsHit.push(col);
+              healedList.push([px, py]);
+            }
+          }
+        }
+
+        const validRows = Object.keys(eyeRowsHit).map(Number).filter(function (r) { return eyeRowsHit[r] >= 2; }).sort(function (a, b) { return a - b; });
+        let eyeTopRow = 4, eyeBotRow = 5;
+        if (validRows.length === 1) {
+          eyeTopRow = validRows[0]; eyeBotRow = validRows[0];
+        } else if (validRows.length >= 2) {
+          eyeTopRow = validRows[0]; eyeBotRow = validRows[0];
+          for (let i = 1; i < validRows.length; i++) {
+            if (validRows[i] === eyeBotRow + 1 && (validRows[i] - eyeTopRow) <= 2) eyeBotRow = validRows[i];
+          }
+        }
+
+        const detectedEyeRowsCount = (eyeBotRow - eyeTopRow) + 1;
+        let autoEyeY = 8 - (eyeTopRow + eyeBotRow + 1) * 0.5;
+        const maxSafeEyeTop = 8 - (centerBangBottomRow + 0.65);
+        if (autoEyeY + detectedEyeRowsCount * 0.5 > maxSafeEyeTop && autoEyeY > 2.4) {
+          autoEyeY = Math.max(2.35, maxSafeEyeTop - detectedEyeRowsCount * 0.45);
+        }
+
+        let autoEyeX = 1.95;
+        if (eyeColsHit.length >= 2) {
+          const lCols = eyeColsHit.filter(function (c) { return c < 4; });
+          const rCols = eyeColsHit.filter(function (c) { return c >= 4; });
+          if (lCols.length && rCols.length) {
+            const avgL = lCols.reduce(function (a, b) { return a + b; }, 0) / lCols.length;
+            const avgR = rCols.reduce(function (a, b) { return a + b; }, 0) / rCols.length;
+            autoEyeX = Math.max(1.45, Math.min(2.45, (avgR - avgL) * 0.5));
+          }
+        }
+
+        let styleUsed = state.eyeStyleMode;
+        if (styleUsed === 'auto') {
+          if (detectedEyeRowsCount <= 1) styleUsed = 'classic';
+          else if (detectedEyeRowsCount >= 3) styleUsed = 'chibi';
+          else styleUsed = 'anime';
+        }
+        if (styleUsed === 'classic') {
+          state.faceLayout.eyeH = 1.12; state.faceLayout.pupilH = 1.08;
+          state.faceLayout.eyeW = 2.05; state.faceLayout.pupilW = 1.05;
+          state.faceLayout.detectedStyleLabel = 'Klasik 2x1';
+        } else if (styleUsed === 'chibi') {
+          state.faceLayout.eyeH = 2.15; state.faceLayout.pupilH = 2.05;
+          state.faceLayout.eyeW = 2.15; state.faceLayout.pupilW = 1.22;
+          state.faceLayout.detectedStyleLabel = 'Chibi 2x3';
+        } else {
+          state.faceLayout.eyeH = 1.58; state.faceLayout.pupilH = 1.50;
+          state.faceLayout.eyeW = 2.05; state.faceLayout.pupilW = 1.08;
+          state.faceLayout.detectedStyleLabel = 'Anime 2x2';
+        }
+
+        state.faceLayout.eyeY = Math.max(2.0, Math.min(5.0, autoEyeY));
+        state.faceLayout.eyeX = autoEyeX;
+
+        irisRightCandidates.sort(function (a, b) { return b.contrast - a.contrast; });
+        irisLeftCandidates.sort(function (a, b) { return b.contrast - a.contrast; });
+        const pickedIrisR = irisRightCandidates.length ? irisRightCandidates[0].rgb : (irisLeftCandidates.length ? irisLeftCandidates[0].rgb : [95, 62, 66]);
+        const pickedIrisL = irisLeftCandidates.length ? irisLeftCandidates[0].rgb : pickedIrisR;
+        state.faceColors.irisR = rgbToHex(pickedIrisR[0], pickedIrisR[1], pickedIrisR[2]);
+        state.faceColors.irisL = rgbToHex(pickedIrisL[0], pickedIrisL[1], pickedIrisL[2]);
+        state.faceColors.sclera = scleraPixels.length ? rgbToHex(scleraPixels[0].rgb[0], scleraPixels[0].rgb[1], scleraPixels[0].rgb[2]) : '#f7f3ef';
+
+        let mouthFoundRGB = null;
+        let mouthRowDetected = Math.min(6.4, Math.max(5.6, eyeBotRow + 1.1));
+        const mouthStartRow = Math.max(5, eyeBotRow + 1);
+        for (let row = mouthStartRow; row <= 7; row++) {
+          for (let col = 2; col <= 5; col++) {
+            const px = 8 + col, py = 8 + row;
+            const p = pxAt(px, py);
+            if (colorDist(p, skinRGB) > 16) {
+              healedList.push([px, py]);
+              // Sample mouth color primarily from center columns (col 3..4 -> px 11..12) so outer eye corners never pollute lip color
+              if (!mouthFoundRGB && (col === 3 || col === 4)) {
+                mouthFoundRGB = p;
+                mouthRowDetected = row;
+              }
+            }
+          }
+        }
+        state.faceLayout.mouthY = Math.max(0.95, Math.min(1.85, Math.min(8 - (mouthRowDetected + 0.52), state.faceLayout.eyeY - state.faceLayout.eyeH * 0.5 - 0.72)));
+
+        if (mouthFoundRGB && luminance(mouthFoundRGB) > 45) {
+          state.faceColors.mouth = rgbToHex(mouthFoundRGB[0], mouthFoundRGB[1], mouthFoundRGB[2]);
+        } else if (skinLum < 55) {
+          state.faceColors.mouth = state.faceColors.irisL;
+        } else {
+          state.faceColors.mouth = rgbToHex(Math.min(245, skinRGB[0] * 0.92 + 12), Math.max(70, skinRGB[1] * 0.68), Math.max(75, skinRGB[2] * 0.74));
+        }
+
+        state.faceColors.skin = rgbToHex(skinRGB[0], skinRGB[1], skinRGB[2]);
+        state.faceColors.brow = rgbToHex(Math.max(16, hairRGB[0] * 0.78), Math.max(12, hairRGB[1] * 0.78), Math.max(12, hairRGB[2] * 0.78));
+        state.faceLayout.healedPixels = healedList;
+
+        const hasHetero = colorDist(pickedIrisL, pickedIrisR) > 32;
+        const summary = 'Mata ' + state.faceLayout.detectedStyleLabel + (hasHetero ? ' · 2 Iris' : ' · Rambut 3D Rapat');
+        const chipEl = document.getElementById('faceDetectSummaryChip');
+        if (chipEl) chipEl.textContent = 'Auto-Fit: ' + summary;
+        const repEl = document.getElementById('faceAnalysisReport');
+        if (repEl) repEl.textContent = summary + ' · Kulit & poni disesuaikan otomatis';
+
+        document.getElementById('irisColorPicker').value = state.faceColors.irisL;
+        document.getElementById('irisRightColorPicker').value = state.faceColors.irisR;
+        document.getElementById('faceSkinColorPicker').value = state.faceColors.skin;
+        document.getElementById('mouthColorPicker').value = state.faceColors.mouth;
+
+        document.getElementById('eyeYRange').value = Math.round(state.faceLayout.eyeY * 100);
+        document.getElementById('eyeYVal').textContent = state.faceLayout.eyeY.toFixed(2) + ' px';
+        document.getElementById('eyeXRange').value = Math.round(state.faceLayout.eyeX * 100);
+        document.getElementById('eyeXVal').textContent = state.faceLayout.eyeX.toFixed(2) + ' px';
+        document.getElementById('mouthYRange').value = Math.round(state.faceLayout.mouthY * 100);
+        document.getElementById('mouthYVal').textContent = state.faceLayout.mouthY.toFixed(2) + ' px';
+      }
+
+      // ---------- WHATSAPP / JPG OPAQUE SKIN CLEANER ----------
+      function isBaseBodyUV(x, y) {
+        if (y >= 0 && y < 8 && x >= 8 && x < 24) return true;
+        if (y >= 8 && y < 16 && x >= 0 && x < 32) return true;
+        if (y >= 16 && y < 20 && ((x >= 4 && x < 12) || (x >= 20 && x < 36) || (x >= 44 && x < 52))) return true;
+        if (y >= 20 && y < 32 && x >= 0 && x < 56) return true;
+        if (y >= 48 && y < 52 && ((x >= 20 && x < 28) || (x >= 36 && x < 44))) return true;
+        if (y >= 52 && y < 64 && x >= 16 && x < 48) return true;
+        return false;
+      }
+
+      function processRawSkinToCleanSkin(runFaceAutoFit) {
+        skinCtx.clearRect(0, 0, 64, 64);
+        skinCtx.drawImage(rawSkinCanvas, 0, 0);
+
+        const imgData = skinCtx.getImageData(0, 0, 64, 64);
+        const d = imgData.data;
+
+        const samples = [[1, 1], [5, 1], [2, 5], [26, 2], [60, 2], [62, 5]];
+        let opaqueCount = 0, sumR = 0, sumG = 0, sumB = 0;
+        for (let i = 0; i < samples.length; i++) {
+          const idx = (samples[i][1] * 64 + samples[i][0]) * 4;
+          if (d[idx + 3] > 210) {
+            opaqueCount++; sumR += d[idx]; sumG += d[idx + 1]; sumB += d[idx + 2];
+          }
+        }
+
+        const hasOpaqueDeadZone = opaqueCount >= 4;
+        if (state.autoCleanOpaqueSkin && hasOpaqueDeadZone) {
+          const keyR = sumR / opaqueCount, keyG = sumG / opaqueCount, keyB = sumB / opaqueCount;
+          const tolSq = state.cleanTolerance * state.cleanTolerance * 3;
+          for (let y = 0; y < 64; y++) {
+            for (let x = 0; x < 64; x++) {
+              if (isBaseBodyUV(x, y)) continue;
+              const idx = (y * 64 + x) * 4;
+              const dr = d[idx] - keyR, dg = d[idx + 1] - keyG, db = d[idx + 2] - keyB;
+              if ((dr * dr + dg * dg + db * db) <= tolSq) d[idx + 3] = 0;
+            }
+          }
+          skinCtx.putImageData(imgData, 0, 0);
+        }
+
+        if (runFaceAutoFit) {
+          let slimEmpty = 0;
+          for (let y = 20; y < 32; y++) {
+            const idx = (y * 64 + 54) * 4;
+            if (d[idx + 3] < 25) slimEmpty++;
+            else if (hasOpaqueDeadZone) {
+              const keyR = sumR / opaqueCount, keyG = sumG / opaqueCount, keyB = sumB / opaqueCount;
+              if (Math.abs(d[idx] - keyR) + Math.abs(d[idx + 1] - keyG) + Math.abs(d[idx + 2] - keyB) < state.cleanTolerance * 2) slimEmpty++;
+            }
+          }
+          if (slimEmpty >= 9) state.slimArms = true;
+          analyzeAndAdaptSkinFace(d);
+        }
+
+        rebuildRenderTextureAndRig();
+      }
+
+      function updateRenderSkinTexture() {
+        renderSkinCtx.clearRect(0, 0, 64, 64);
+        renderSkinCtx.drawImage(skinCanvas, 0, 0);
+
+        if (state.customFace) {
+          renderSkinCtx.fillStyle = state.faceColors.skin;
+          const list = state.faceLayout.healedPixels;
+          if (list && list.length) {
+            for (let i = 0; i < list.length; i++) renderSkinCtx.fillRect(list[i][0], list[i][1], 1, 1);
+          }
+          const sHex = state.faceColors.skin;
+          const sr = parseInt(sHex.slice(1, 3), 16), sg = parseInt(sHex.slice(3, 5), 16), sb = parseInt(sHex.slice(5, 7), 16);
+          for (let py = 11; py <= 14; py++) {
+            for (let px = 9; px <= 14; px++) {
+              const p = renderSkinCtx.getImageData(px, py, 1, 1).data;
+              if (colorDist(p, [sr, sg, sb]) > 42 && py >= 12) {
+                renderSkinCtx.fillStyle = state.faceColors.skin;
+                renderSkinCtx.fillRect(px, py, 1, 1);
+              }
+            }
+          }
+        }
+
+        if (skinTexture) skinTexture.needsUpdate = true;
+
+        const preview = document.getElementById('skinPreviewCanvas');
+        if (preview) {
+          const pCtx = preview.getContext('2d');
+          pCtx.clearRect(0, 0, 64, 64);
+          pCtx.drawImage(skinCanvas, 0, 0);
+        }
+        const zoomFace = document.getElementById('faceZoomPreviewCanvas');
+        if (zoomFace) {
+          const zCtx = zoomFace.getContext('2d');
+          zCtx.imageSmoothingEnabled = false;
+          zCtx.clearRect(0, 0, 32, 32);
+          zCtx.drawImage(skinCanvas, 8, 8, 8, 8, 0, 0, 32, 32);
+          zCtx.drawImage(skinCanvas, 40, 8, 8, 8, 0, 0, 32, 32);
+        }
+        const label = document.getElementById('activeSkinName');
+        if (label) label.textContent = 'Aktif: ' + state.activeSkinName;
+      }
+
+      // ---------- THREE.JS SCENE ----------
+      const wrapEl = document.getElementById('threeCanvasWrap');
+      const scene = new THREE.Scene();
+
+      const camera = new THREE.PerspectiveCamera(38, window.innerWidth / window.innerHeight, 0.1, 120);
+      const orbitState = { theta: 0, phi: 0.04, distance: 2.15, targetY: 1.44, isDragging: false, lastX: 0, lastY: 0 };
+
+      function updateCameraFromOrbit() {
+        const cosPhi = Math.cos(orbitState.phi);
+        camera.position.x = Math.sin(orbitState.theta) * cosPhi * orbitState.distance;
+        camera.position.y = orbitState.targetY + Math.sin(orbitState.phi) * orbitState.distance;
+        camera.position.z = Math.cos(orbitState.theta) * cosPhi * orbitState.distance;
+        camera.lookAt(0, orbitState.targetY, 0);
+      }
+      updateCameraFromOrbit();
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.setClearColor(0x111927, 1);
+      wrapEl.appendChild(renderer.domElement);
+
+      const hemiLight = new THREE.HemisphereLight(0xfff1e6, 0x1e293b, 0.88);
+      hemiLight.position.set(0, 10, 0);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight(0xfff7ed, 0.72);
+      dirLight.position.set(2.8, 5.5, 4.8);
+      dirLight.castShadow = true;
+      scene.add(dirLight);
+
+      const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.28);
+      rimLight.position.set(-3.5, 3, -4);
+      scene.add(rimLight);
+
+      const floorGroup = new THREE.Group();
+      floorGroup.visible = state.showFloorGrid;
+      scene.add(floorGroup);
+      const gridHelper = new THREE.GridHelper(10, 20, 0x38bdf8, 0x1e3a5f);
+      gridHelper.position.y = 0.002;
+      floorGroup.add(gridHelper);
+
+      const biomeGroup = new THREE.Group();
+      scene.add(biomeGroup);
+      let animatedBiomeItems = [];
+
+      const skinTexture = new THREE.CanvasTexture(renderSkinCanvas);
+      skinTexture.magFilter = THREE.NearestFilter;
+      skinTexture.minFilter = THREE.NearestFilter;
+      skinTexture.generateMipmaps = false;
+
+      const baseSkinMat = new THREE.MeshLambertMaterial({ map: skinTexture });
+
+      function setFaceUV(uvAttr, faceIndex, px, py, pw, ph, flipY) {
+        const eps = 0.04;
+        const u0 = (px + eps) / 64, u1 = (px + pw - eps) / 64;
+        let vTop = 1 - (py + eps) / 64, vBot = 1 - (py + ph - eps) / 64;
+        if (flipY) { const tmp = vTop; vTop = vBot; vBot = tmp; }
+        const offset = faceIndex * 4;
+        uvAttr.setXY(offset + 0, u0, vTop);
+        uvAttr.setXY(offset + 1, u1, vTop);
+        uvAttr.setXY(offset + 2, u0, vBot);
+        uvAttr.setXY(offset + 3, u1, vBot);
+      }
+
+      function createMinecraftBox(wUnits, hUnits, dUnits, ox, oy, texW, texH, texD, yTexOffset) {
+        const geo = new THREE.BoxGeometry(wUnits, hUnits, dUnits);
+        const uv = geo.attributes.uv;
+        const yOff = yTexOffset || 0;
+        setFaceUV(uv, 0, ox + texD + texW, oy + texD + yOff, texD, texH, false);
+        setFaceUV(uv, 1, ox, oy + texD + yOff, texD, texH, false);
+        setFaceUV(uv, 2, ox + texD, oy, texW, texD, false);
+        setFaceUV(uv, 3, ox + texD + texW, oy, texW, texD, true);
+        setFaceUV(uv, 4, ox + texD, oy + texD + yOff, texW, texH, false);
+        setFaceUV(uv, 5, ox + texD + texW + texD, oy + texD + yOff, texW, texH, false);
+        uv.needsUpdate = true;
+        const mesh = new THREE.Mesh(geo, baseSkinMat);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        return mesh;
+      }
+
+      // ---------- SEAMLESS VOLUMETRIC 3D HAIR & OUTER LAYER ENGINE (ZERO CRACKS, CORNER-SEALED, WAVE PHYSICS!) ----------
+      const PX = 1 / 16;
+      const sharedVoxelGeo = new THREE.BoxGeometry(1, 1, 1);
+      const voxelColorMatCache = {};
+      let hairStrandObjs = [];
+
+      function getVoxelMat(r, g, b) {
+        const cr = Math.max(0, Math.min(255, Math.round(r)));
+        const cg = Math.max(0, Math.min(255, Math.round(g)));
+        const cb = Math.max(0, Math.min(255, Math.round(b)));
+        const key = (cr << 16) | (cg << 8) | cb;
+        if (!voxelColorMatCache[key]) {
+          voxelColorMatCache[key] = new THREE.MeshLambertMaterial({ color: new THREE.Color(cr / 255, cg / 255, cb / 255) });
+        }
+        return voxelColorMatCache[key];
+      }
+
+      function makeVoxel(rgb, sx, sy, sz, x, y, z) {
+        const m = new THREE.Mesh(sharedVoxelGeo, getVoxelMat(rgb[0], rgb[1], rgb[2]));
+        m.scale.set(sx, sy, sz);
+        m.position.set(x, y, z);
+        m.castShadow = true;
+        return m;
+      }
+
+      // Dedicated Volumetric 3D Hair Builder for the Head:
+      // 1) Eliminates vertical slits/cracks by matching exact outer shell grid spacing (shellSpan = 8 * PX + 2 * thick)
+      // 2) Keeps top crown row (ry=0) + top cap (+Y) solid & corner-sealed so moving bangs NEVER leave bald gaps at hairline
+      // 3) Groups front bangs into 4 cohesive 2-pixel locks (or smooth connected tassels) + temple locks with wave-phase spring physics
+      // 4) Automatically synthesizes 3D hair from base head hair pixels if an uploaded skin has an empty Hat layer (like Steve)!
+      function buildSeamless3DHair(headPivot) {
+        const imgData = skinCtx.getImageData(0, 0, 64, 64).data;
+        const hairContainer = new THREE.Group();
+        headPivot.add(hairContainer);
+
+        function rawPx(tx, ty) {
+          if (tx < 0 || tx >= 64 || ty < 0 || ty >= 64) return null;
+          const idx = (ty * 64 + tx) * 4;
+          if (imgData[idx + 3] < 40) return null;
+          return [imgData[idx], imgData[idx + 1], imgData[idx + 2]];
+        }
+
+        // Count how many opaque pixels exist in the Hat layer (32..63, 0..15)
+        let hatCount = 0;
+        for (let y = 0; y < 16; y++) {
+          for (let x = 32; x < 64; x++) {
+            if (rawPx(x, y)) hatCount++;
+          }
+        }
+
+        const skinRGB = state.faceLayout.skinRGB;
+        const hairRGB = state.faceLayout.hairRGB;
+        const useBaseFallback = (state.hairVolumeMode !== 'hatonly') && (hatCount < 14);
+        const addFluffyBangs = (state.hairVolumeMode === 'fluffy');
+
+        // Helper that returns hair voxel color at (faceType, cx 0..7, ry 0..7), seamlessly falling back to Base Head hair or Fluffy Bangs!
+        const maxSafeBangRow = Math.max(1, Math.floor(7.5 - (state.faceLayout.eyeY + state.faceLayout.eyeH * 0.5)));
+
+        function getHairVoxelColor(faceType, cx, ry) {
+          let tx = 0, ty = 0, bx = 0, by = 0;
+          if (faceType === 'top') {
+            tx = 40 + cx; ty = ry;
+            bx = 8 + cx;  by = ry;
+          } else if (faceType === 'front') {
+            tx = 40 + cx; ty = 8 + ry;
+            bx = 8 + cx;  by = 8 + ry;
+          } else if (faceType === 'back') {
+            tx = 56 + (7 - cx); ty = 8 + ry;
+            bx = 24 + (7 - cx); by = 8 + ry;
+          } else if (faceType === 'right') { // Character Right (-X), cx = cz 0..7
+            tx = 32 + cx; ty = 8 + ry;
+            bx = cx;      by = 8 + ry;
+          } else if (faceType === 'left') {  // Character Left (+X), cx = cz 0..7
+            tx = 48 + (7 - cx); ty = 8 + ry;
+            bx = 16 + (7 - cx); by = 8 + ry;
+          }
+
+          const hatColor = rawPx(tx, ty);
+          if (hatColor) return hatColor;
+
+          if (useBaseFallback) {
+            const baseColor = rawPx(bx, by);
+            if (baseColor) {
+              // Exclude face skin, eyes, and mouth!
+              if (faceType === 'top') return baseColor;
+              const isHairPixel = (colorDist(baseColor, skinRGB) > 26 && colorDist(baseColor, hairRGB) < 62);
+              if (isHairPixel) {
+                if (faceType === 'front' && ry > maxSafeBangRow && cx >= 1 && cx <= 6) return null;
+                return baseColor;
+              }
+            }
+          }
+
+          if (addFluffyBangs && faceType === 'front') {
+            const fluffyProfile = [maxSafeBangRow + 2, maxSafeBangRow + 1, maxSafeBangRow, maxSafeBangRow + 1, maxSafeBangRow, maxSafeBangRow, maxSafeBangRow + 1, maxSafeBangRow + 2];
+            if (ry <= fluffyProfile[cx]) {
+              const shade = (ry === 0) ? 1.08 : (ry === fluffyProfile[cx] ? 0.86 : ((cx % 2 === 0) ? 1.02 : 0.94));
+              return [hairRGB[0] * shade, hairRGB[1] * shade, hairRGB[2] * shade];
+            }
+          }
+          if (addFluffyBangs && faceType === 'top') {
+            const jit = (((cx * 19 + ry * 11) % 7) - 3) * 2.5;
+            return [hairRGB[0] + jit, hairRGB[1] + jit, hairRGB[2] + jit];
+          }
+          return null;
+        }
+
+        // Exact edge-to-edge geometry dimensions so ZERO gaps or cracks ever appear between columns!
+        const thick = 0.62 * PX * state.hairDepth;
+        const innerHalf = 4 * PX; // Head box half-size = 0.25u
+        // Full outer span across 8 columns covers [-innerHalf - thick, +innerHalf + thick] seamlessly!
+        const fullOuterSpan = 8 * PX + thick * 1.75;
+        const cellSpan = fullOuterSpan / 8;
+        const cellOverlap = cellSpan * 1.025; // 2.5% micro-overlap seals every vertical seam watertight!
+        const rowH = PX * 1.03;
+        const topHeadY = 8 * PX;
+
+        // 1. SOLID 3D TOP CROWN CAP (+Y) — Sealed flush over the entire top of the head
+        for (let cx = 0; cx < 8; cx++) {
+          for (let cz = 0; cz < 8; cz++) {
+            const rgb = getHairVoxelColor('top', cx, cz);
+            if (!rgb) continue;
+            const wx = -fullOuterSpan * 0.5 + (cx + 0.5) * cellSpan;
+            const wz = -fullOuterSpan * 0.5 + (cz + 0.5) * cellSpan;
+            hairContainer.add(makeVoxel(rgb, cellOverlap, thick * 0.95, cellOverlap, wx, topHeadY + thick * 0.44, wz));
+          }
+        }
+
+        // 2. FRONT HAIR CROWN (ry = 0 anchored solid) + 4 CONNECTED 2-COLUMN BANG TASSELS (ry >= 1 swinging smoothly!)
+        const frontZ = innerHalf + thick * 0.46;
+        // Solid hairline root row (ry = 0) prevents any gap opening when bangs swing!
+        for (let cx = 0; cx < 8; cx++) {
+          const rootRgb = getHairVoxelColor('front', cx, 0);
+          if (!rootRgb) continue;
+          const wx = -fullOuterSpan * 0.5 + (cx + 0.5) * cellSpan;
+          const wy = topHeadY - 0.5 * PX;
+          hairContainer.add(makeVoxel(rootRgb, cellOverlap, rowH * 1.06, thick, wx, wy, frontZ));
+        }
+
+        // Group hanging bangs (ry = 1..7) into 4 natural 2-pixel locks ([0,1], [2,3], [4,5], [6,7])
+        // with subtle layered depth (outer temple locks & center fringe sit 0.08*PX proud for 3D sculpted depth!)
+        for (let lockIdx = 0; lockIdx < 4; lockIdx++) {
+          const c0 = lockIdx * 2;
+          const lockCenterX = -fullOuterSpan * 0.5 + (c0 + 1.0) * cellSpan;
+          const pivotY = topHeadY - 0.85 * PX;
+          const depthOffset = (lockIdx === 1 || lockIdx === 2) ? (thick * 0.08) : 0;
+
+          const lockPivot = new THREE.Group();
+          lockPivot.position.set(lockCenterX, pivotY, frontZ + depthOffset);
+
+          let hasVoxels = false;
+          for (let sub = 0; sub < 2; sub++) {
+            const cx = c0 + sub;
+            const localX = (sub - 0.5) * cellSpan;
+            for (let ry = 1; ry < 8; ry++) {
+              const rgb = getHairVoxelColor('front', cx, ry);
+              if (!rgb) continue;
+              hasVoxels = true;
+              const wy = topHeadY - (ry + 0.5) * PX;
+              // Slight natural taper thickness at the very bottom tip of bangs
+              const tipNext = getHairVoxelColor('front', cx, ry + 1);
+              const tipDepth = tipNext ? thick : thick * 0.88;
+              const tipZ = tipNext ? 0 : -thick * 0.05;
+              lockPivot.add(makeVoxel(rgb, cellOverlap, rowH, tipDepth, localX, wy - pivotY, tipZ));
+            }
+          }
+
+          if (hasVoxels) {
+            hairContainer.add(lockPivot);
+            hairStrandObjs.push({
+              pivot: lockPivot,
+              role: 'front',
+              phase: lockIdx * 0.42,
+              angleX: 0, velX: 0,
+              angleZ: 0, velZ: 0,
+              stiffness: 128 + lockIdx * 14,
+              damping: 10.5
+            });
+          }
+        }
+
+        // 3. BACK HAIR (-Z): Top 2 rows solid, lower rows sway gently backward on nod!
+        const backZ = -innerHalf - thick * 0.46;
+        const backPivotY = topHeadY - 1.8 * PX;
+        const backPivot = new THREE.Group();
+        backPivot.position.set(0, backPivotY, backZ);
+        let hasBackSwing = false;
+
+        for (let cx = 0; cx < 8; cx++) {
+          const wx = -fullOuterSpan * 0.5 + (cx + 0.5) * cellSpan;
+          for (let ry = 0; ry < 8; ry++) {
+            const rgb = getHairVoxelColor('back', cx, ry);
+            if (!rgb) continue;
+            const wy = topHeadY - (ry + 0.5) * PX;
+            if (ry <= 1) {
+              hairContainer.add(makeVoxel(rgb, cellOverlap, rowH, thick, wx, wy, backZ));
+            } else {
+              hasBackSwing = true;
+              backPivot.add(makeVoxel(rgb, cellOverlap, rowH, thick * 0.92, wx, wy - backPivotY, 0));
+            }
+          }
+        }
+        if (hasBackSwing) {
+          hairContainer.add(backPivot);
+          hairStrandObjs.push({
+            pivot: backPivot,
+            role: 'back',
+            phase: 1.1,
+            angleX: 0, velX: 0,
+            angleZ: 0, velZ: 0,
+            stiffness: 140,
+            damping: 11.5
+          });
+        }
+
+        // 4. LEFT (+X) & RIGHT (-X) SIDE HAIR + SWINGING TEMPLE LOCKS!
+        const sides = [
+          { name: 'right', sign: -1 },
+          { name: 'left', sign: 1 }
+        ];
+        for (let sIdx = 0; sIdx < sides.length; sIdx++) {
+          const sideName = sides[sIdx].name;
+          const sSign = sides[sIdx].sign;
+          const sideX = sSign * (innerHalf + thick * 0.46);
+
+          // Front temple lock pivot (cz = 5..7 near face) swings with physics!
+          const templePivotY = topHeadY - 0.9 * PX;
+          const templePivotZ = -fullOuterSpan * 0.5 + 6.5 * cellSpan;
+          const templePivot = new THREE.Group();
+          templePivot.position.set(sideX, templePivotY, templePivotZ);
+          let hasTemple = false;
+
+          for (let cz = 0; cz < 8; cz++) {
+            const wz = -fullOuterSpan * 0.5 + (cz + 0.5) * cellSpan;
+            for (let ry = 0; ry < 8; ry++) {
+              const rgb = getHairVoxelColor(sideName, cz, ry);
+              if (!rgb) continue;
+              const wy = topHeadY - (ry + 0.5) * PX;
+              if (cz >= 5 && ry >= 1) {
+                hasTemple = true;
+                templePivot.add(makeVoxel(rgb, thick, rowH, cellOverlap, 0, wy - templePivotY, wz - templePivotZ));
+              } else {
+                hairContainer.add(makeVoxel(rgb, thick, rowH, cellOverlap, sideX, wy, wz));
+              }
+            }
+          }
+
+          if (hasTemple) {
+            hairContainer.add(templePivot);
+            hairStrandObjs.push({
+              pivot: templePivot,
+              role: sideName,
+              phase: sIdx * 0.7 + 0.3,
+              angleX: 0, velX: 0,
+              angleZ: 0, velZ: 0,
+              stiffness: 138,
+              damping: 10.8
+            });
+          }
+        }
+
+        return hairContainer;
+      }
+
+      // Seamless Body/Limb 3D Outer Voxel Builder (Jacket, Sleeves, Pants — edge-to-edge watertight!)
+      function build3DBodyOuterVoxels(parentGroup, boxW_px, boxH_px, boxD_px, ox, oy, yCenterOffsetPx, yRowStart, yRowCount) {
+        const imgData = skinCtx.getImageData(0, 0, 64, 64).data;
+        const outerContainer = new THREE.Group();
+        parentGroup.add(outerContainer);
+
+        const thick = 0.42 * PX;
+        const spanW = boxW_px * PX + thick * 1.6;
+        const spanD = boxD_px * PX + thick * 1.6;
+        const cellW = spanW / boxW_px;
+        const cellD = spanD / boxD_px;
+        const halfW = (boxW_px * PX) * 0.5;
+        const halfD = (boxD_px * PX) * 0.5;
+        const topY = (yCenterOffsetPx + yRowCount * 0.5) * PX;
+        const rowH = PX * 1.03;
+
+        function getPx(tx, ty) {
+          if (tx < 0 || tx >= 64 || ty < 0 || ty >= 64) return null;
+          const idx = (ty * 64 + tx) * 4;
+          if (imgData[idx + 3] < 40) return null;
+          return [imgData[idx], imgData[idx + 1], imgData[idx + 2]];
+        }
+
+        // Front (+Z) & Back (-Z)
+        for (let cx = 0; cx < boxW_px; cx++) {
+          const wx = -spanW * 0.5 + (cx + 0.5) * cellW;
+          for (let ry = 0; ry < yRowCount; ry++) {
+            const wy = topY - (ry + 0.5) * PX;
+            const rgbF = getPx(ox + boxD_px + cx, oy + boxD_px + yRowStart + ry);
+            if (rgbF) outerContainer.add(makeVoxel(rgbF, cellW * 1.02, rowH, thick, wx, wy, halfD + thick * 0.45));
+            const rgbB = getPx(ox + boxD_px * 2 + boxW_px + (boxW_px - 1 - cx), oy + boxD_px + yRowStart + ry);
+            if (rgbB) outerContainer.add(makeVoxel(rgbB, cellW * 1.02, rowH, thick, wx, wy, -halfD - thick * 0.45));
+          }
+        }
+
+        // Right (-X) & Left (+X)
+        for (let cz = 0; cz < boxD_px; cz++) {
+          const wz = -spanD * 0.5 + (cz + 0.5) * cellD;
+          for (let ry = 0; ry < yRowCount; ry++) {
+            const wy = topY - (ry + 0.5) * PX;
+            const rgbR = getPx(ox + cz, oy + boxD_px + yRowStart + ry);
+            if (rgbR) outerContainer.add(makeVoxel(rgbR, thick, rowH, cellD * 1.02, -halfW - thick * 0.45, wy, wz));
+            const rgbL = getPx(ox + boxD_px + boxW_px + (boxD_px - 1 - cz), oy + boxD_px + yRowStart + ry);
+            if (rgbL) outerContainer.add(makeVoxel(rgbL, thick, rowH, cellD * 1.02, halfW + thick * 0.45, wy, wz));
+          }
+        }
+
+        return outerContainer;
+      }
+
+      // ---------- ADAPTIVE 3D VTUBER FACE RIG ----------
+      const faceRig = {
+        group: null,
+        scleraMat: new THREE.MeshLambertMaterial({ color: 0xf7f3ef }),
+        irisLMat: new THREE.MeshLambertMaterial({ color: 0x6b4448 }),
+        irisRMat: new THREE.MeshLambertMaterial({ color: 0x6b4448 }),
+        irisDarkLMat: new THREE.MeshLambertMaterial({ color: 0x45282b }),
+        irisDarkRMat: new THREE.MeshLambertMaterial({ color: 0x45282b }),
+        shineMat: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+        eyelidMat: new THREE.MeshLambertMaterial({ color: 0xf3cfc0 }),
+        browMat: new THREE.MeshLambertMaterial({ color: 0x3a1d1c }),
+        lipMat: new THREE.MeshLambertMaterial({ color: 0xe09098 }),
+        mouthInnerMat: new THREE.MeshBasicMaterial({ color: 0x6e2b35 }),
+        mouthTongueMat: new THREE.MeshBasicMaterial({ color: 0xd96b78 }),
+        scleraL: null, scleraR: null,
+        pupilLGroup: null, pupilRGroup: null,
+        shineL: null, shineR: null,
+        lidL: null, lidR: null,
+        browL: null, browR: null,
+        mouthOuter: null, mouthInner: null, mouthTongue: null
+      };
+
+      function darkenColorHex(hex, factor) {
+        const c = new THREE.Color(hex);
+        c.multiplyScalar(factor);
+        return c;
+      }
+
+      function refreshFaceMaterials() {
+        faceRig.scleraMat.color.set(state.faceColors.sclera);
+        faceRig.irisLMat.color.set(state.faceColors.irisL);
+        faceRig.irisRMat.color.set(state.faceColors.irisR);
+        faceRig.irisDarkLMat.color.copy(darkenColorHex(state.faceColors.irisL, 0.68));
+        faceRig.irisDarkRMat.color.copy(darkenColorHex(state.faceColors.irisR, 0.68));
+        faceRig.eyelidMat.color.set(state.faceColors.skin);
+        faceRig.browMat.color.set(state.faceColors.brow);
+        faceRig.lipMat.color.set(state.faceColors.mouth);
+      }
+
+      function buildCustomFaceMeshes(headPivot) {
+        const fg = new THREE.Group();
+        fg.position.set(0, 0, 4 * PX + 0.004);
+        headPivot.add(fg);
+        faceRig.group = fg;
+        refreshFaceMaterials();
+
+        const fl = state.faceLayout;
+
+        faceRig.scleraR = new THREE.Mesh(sharedVoxelGeo, faceRig.scleraMat);
+        faceRig.scleraL = new THREE.Mesh(sharedVoxelGeo, faceRig.scleraMat);
+        fg.add(faceRig.scleraR, faceRig.scleraL);
+
+        function makePupilUnit(mainMat, topShadowMat, isLeft) {
+          const g = new THREE.Group();
+          const base = new THREE.Mesh(sharedVoxelGeo, mainMat);
+          base.scale.set(fl.pupilW * PX, fl.pupilH * PX, 0.014);
+          const upperShade = new THREE.Mesh(sharedVoxelGeo, topShadowMat);
+          upperShade.scale.set(fl.pupilW * PX, fl.pupilH * 0.44 * PX, 0.0155);
+          upperShade.position.set(0, fl.pupilH * 0.28 * PX, 0.001);
+
+          const shine = new THREE.Mesh(sharedVoxelGeo, faceRig.shineMat);
+          shine.scale.set(0.34 * PX, 0.34 * PX, 0.017);
+          shine.position.set((isLeft ? -0.24 : 0.24) * PX, fl.pupilH * 0.22 * PX, 0.002);
+          shine.visible = state.eyeShine;
+          g.add(base, upperShade, shine);
+          return { group: g, shine: shine };
+        }
+
+        const pR = makePupilUnit(faceRig.irisRMat, faceRig.irisDarkRMat, false);
+        const pL = makePupilUnit(faceRig.irisLMat, faceRig.irisDarkLMat, true);
+        faceRig.pupilRGroup = pR.group;
+        faceRig.pupilLGroup = pL.group;
+        faceRig.shineR = pR.shine;
+        faceRig.shineL = pL.shine;
+        fg.add(faceRig.pupilRGroup, faceRig.pupilLGroup);
+
+        faceRig.lidR = new THREE.Mesh(sharedVoxelGeo, faceRig.eyelidMat);
+        faceRig.lidL = new THREE.Mesh(sharedVoxelGeo, faceRig.eyelidMat);
+        fg.add(faceRig.lidR, faceRig.lidL);
+
+        faceRig.browR = new THREE.Mesh(sharedVoxelGeo, faceRig.browMat);
+        faceRig.browL = new THREE.Mesh(sharedVoxelGeo, faceRig.browMat);
+        fg.add(faceRig.browR, faceRig.browL);
+
+        faceRig.mouthOuter = new THREE.Mesh(sharedVoxelGeo, faceRig.lipMat);
+        faceRig.mouthInner = new THREE.Mesh(sharedVoxelGeo, faceRig.mouthInnerMat);
+        faceRig.mouthTongue = new THREE.Mesh(sharedVoxelGeo, faceRig.mouthTongueMat);
+        faceRig.mouthInner.visible = false;
+        faceRig.mouthTongue.visible = false;
+        fg.add(faceRig.mouthOuter, faceRig.mouthInner, faceRig.mouthTongue);
+
+        fg.visible = state.customFace;
+      }
+
+      function updateAnimatedFace(dt, t) {
+        if (!faceRig.group) return;
+        faceRig.group.visible = state.customFace;
+        if (!state.customFace) return;
+
+        const fs = state.faceState;
+        const fl = state.faceLayout;
+
+        let targetBL = fs.targetBlinkL, targetBR = fs.targetBlinkR;
+        let targetBrow = fs.targetBrowRaise;
+        let targetMouth = Math.max(fs.micMouth, fs.faceMouth);
+        let targetSmile = fs.smile;
+
+        if (state.expressionPreset === 'happy') {
+          targetBL = 0.96; targetBR = 0.96; targetSmile = 0.75; targetBrow = 0.25;
+        } else if (state.expressionPreset === 'wink') {
+          targetBL = 0.98; targetBR = 0.0; targetSmile = 0.55;
+        } else if (state.expressionPreset === 'shock') {
+          targetBL = 0.0; targetBR = 0.0; targetBrow = 0.85; targetMouth = Math.max(targetMouth, 0.75);
+        }
+
+        const fastLerp = Math.min(1, dt * 22);
+        fs.blinkL += (targetBL - fs.blinkL) * fastLerp;
+        fs.blinkR += (targetBR - fs.blinkR) * fastLerp;
+        fs.gazeX += (fs.targetGazeX - fs.gazeX) * Math.min(1, dt * 15);
+        fs.gazeY += (fs.targetGazeY - fs.gazeY) * Math.min(1, dt * 15);
+        fs.browRaise += (targetBrow - fs.browRaise) * Math.min(1, dt * 14);
+        fs.mouthOpen += (targetMouth - fs.mouthOpen) * Math.min(1, dt * 24);
+
+        const eyeY = fl.eyeY * PX, eyeX = fl.eyeX * PX, eyeW = fl.eyeW * PX, eyeH = fl.eyeH * PX;
+
+        faceRig.scleraR.scale.set(eyeW, eyeH, 0.012);
+        faceRig.scleraR.position.set(-eyeX, eyeY, 0);
+        faceRig.scleraL.scale.set(eyeW, eyeH, 0.012);
+        faceRig.scleraL.position.set(eyeX, eyeY, 0);
+
+        const maxGazeX = Math.max(0.18, (fl.eyeW - fl.pupilW) * 0.48);
+        const maxGazeY = Math.max(0.08, (fl.eyeH - fl.pupilH) * 0.9 + 0.14);
+        const gx = Math.max(-maxGazeX, Math.min(maxGazeX, fs.gazeX)) * PX;
+        const gy = Math.max(-maxGazeY, Math.min(maxGazeY, fs.gazeY)) * PX;
+
+        faceRig.pupilRGroup.position.set(-eyeX + 0.22 * PX + gx, eyeY + gy, 0.004);
+        faceRig.pupilLGroup.position.set(eyeX - 0.22 * PX + gx, eyeY + gy, 0.004);
+        if (faceRig.shineL) faceRig.shineL.visible = state.eyeShine && (fs.blinkL < 0.45);
+        if (faceRig.shineR) faceRig.shineR.visible = state.eyeShine && (fs.blinkR < 0.45);
+
+        const bR = Math.max(0.03, Math.min(1.03, fs.blinkR));
+        const bL = Math.max(0.03, Math.min(1.03, fs.blinkL));
+
+        faceRig.lidR.scale.set(eyeW + 0.1 * PX, bR * eyeH, 0.018);
+        faceRig.lidR.position.set(-eyeX, (eyeY + eyeH * 0.5) - (bR * eyeH) * 0.5, 0.009);
+        faceRig.lidL.scale.set(eyeW + 0.1 * PX, bL * eyeH, 0.018);
+        faceRig.lidL.position.set(eyeX, (eyeY + eyeH * 0.5) - (bL * eyeH) * 0.5, 0.009);
+
+        const browOff = fs.browRaise * 0.55 * PX;
+        faceRig.browR.scale.set(eyeW + 0.12 * PX, 0.40 * PX, 0.022);
+        faceRig.browR.position.set(-eyeX, (eyeY + eyeH * 0.5 + 0.18 * PX) - (bR * eyeH * 0.84) + browOff, 0.012);
+        faceRig.browL.scale.set(eyeW + 0.12 * PX, 0.40 * PX, 0.022);
+        faceRig.browL.position.set(eyeX, (eyeY + eyeH * 0.5 + 0.18 * PX) - (bL * eyeH * 0.84) + browOff, 0.012);
+
+        const mouthY = fl.mouthY * PX;
+        const openAmt = Math.max(0, Math.min(1, fs.mouthOpen));
+        const mW = (fl.mouthW + targetSmile * 0.65 - openAmt * 0.18 + Math.sin(t * 18) * openAmt * 0.1) * PX;
+        const mH = (0.40 + openAmt * 1.12) * PX;
+
+        faceRig.mouthOuter.scale.set(mW, mH, 0.015);
+        faceRig.mouthOuter.position.set(0, mouthY, 0.005);
+
+        if (openAmt > 0.14) {
+          const inH = Math.max(0.12 * PX, mH - 0.34 * PX);
+          faceRig.mouthInner.visible = true;
+          faceRig.mouthInner.scale.set(mW * 0.74, inH, 0.016);
+          faceRig.mouthInner.position.set(0, mouthY, 0.008);
+
+          faceRig.mouthTongue.visible = openAmt > 0.28;
+          faceRig.mouthTongue.scale.set(mW * 0.48, inH * 0.42, 0.017);
+          faceRig.mouthTongue.position.set(0, mouthY - inH * 0.25, 0.009);
+        } else {
+          faceRig.mouthInner.visible = false;
+          faceRig.mouthTongue.visible = false;
+        }
+
+        document.getElementById('micLevelBar').style.width = Math.min(100, Math.round(fs.micMouth * 100)) + '%';
+        document.getElementById('faceMouthBar').style.width = Math.min(100, Math.round(fs.faceMouth * 100)) + '%';
+        const stateLbl = document.getElementById('mouthStateLabel');
+        if (openAmt > 0.15) {
+          stateLbl.textContent = 'talking';
+          stateLbl.className = 'font-mono text-[10px] text-emerald-400 font-semibold';
+        } else {
+          stateLbl.textContent = 'quiet';
+          stateLbl.className = 'font-mono text-[10px] text-slate-400';
+        }
+      }
+
+      // ---------- PLAYER RIG BUILDER ----------
+      const playerRoot = new THREE.Group();
+      scene.add(playerRoot);
+
+      const rig = {
+        hipsPivot: new THREE.Group(),
+        torsoPivot: new THREE.Group(),
+        headPivot: new THREE.Group(),
+        leftShoulderPivot: new THREE.Group(),
+        leftElbowPivot: new THREE.Group(),
+        rightShoulderPivot: new THREE.Group(),
+        rightElbowPivot: new THREE.Group(),
+        leftHipPivot: new THREE.Group(),
+        leftKneePivot: new THREE.Group(),
+        rightHipPivot: new THREE.Group(),
+        rightKneePivot: new THREE.Group(),
+        handItemSlot: new THREE.Group(),
+        outerContainers: []
+      };
+
+      function rebuildRenderTextureAndRig() {
+        updateRenderSkinTexture();
+        buildPlayerMeshes();
+      }
+
+      function buildPlayerMeshes() {
+        const saved = {
+          torso: rig.torsoPivot.quaternion.clone(),
+          head: rig.headPivot.quaternion.clone(),
+          lSh: rig.leftShoulderPivot.quaternion.clone(),
+          lEl: rig.leftElbowPivot.quaternion.clone(),
+          rSh: rig.rightShoulderPivot.quaternion.clone(),
+          rEl: rig.rightElbowPivot.quaternion.clone(),
+          lHip: rig.leftHipPivot.quaternion.clone(),
+          lKn: rig.leftKneePivot.quaternion.clone(),
+          rHip: rig.rightHipPivot.quaternion.clone(),
+          rKn: rig.rightKneePivot.quaternion.clone(),
+          hipsPos: rig.hipsPivot.position.clone()
+        };
+
+        while (playerRoot.children.length) playerRoot.remove(playerRoot.children[0]);
+        rig.outerContainers = [];
+        hairStrandObjs = [];
+
+        rig.hipsPivot = new THREE.Group();
+        rig.hipsPivot.position.copy(saved.hipsPos.lengthSq() > 0 ? saved.hipsPos : new THREE.Vector3(0, 12 * PX, 0));
+        playerRoot.add(rig.hipsPivot);
+
+        rig.torsoPivot = new THREE.Group();
+        rig.torsoPivot.quaternion.copy(saved.torso);
+        rig.hipsPivot.add(rig.torsoPivot);
+
+        const torsoMesh = createMinecraftBox(8 * PX, 12 * PX, 4 * PX, 16, 16, 8, 12, 4, 0);
+        torsoMesh.position.y = 6 * PX;
+        rig.torsoPivot.add(torsoMesh);
+        rig.outerContainers.push(build3DBodyOuterVoxels(rig.torsoPivot, 8, 12, 4, 16, 32, 6, 0, 12));
+
+        rig.headPivot = new THREE.Group();
+        rig.headPivot.position.set(0, 12 * PX, 0);
+        rig.headPivot.quaternion.copy(saved.head);
+        rig.torsoPivot.add(rig.headPivot);
+
+        const headMesh = createMinecraftBox(8 * PX, 8 * PX, 8 * PX, 0, 0, 8, 8, 8, 0);
+        headMesh.position.y = 4 * PX;
+        rig.headPivot.add(headMesh);
+
+        buildCustomFaceMeshes(rig.headPivot);
+        rig.outerContainers.push(buildSeamless3DHair(rig.headPivot));
+
+        const armW = state.slimArms ? 3 : 4;
+        const shoulderX = (4 + armW * 0.5) * PX;
+
+        rig.leftShoulderPivot = new THREE.Group();
+        rig.leftShoulderPivot.position.set(shoulderX, 11 * PX, 0);
+        rig.leftShoulderPivot.quaternion.copy(saved.lSh);
+        rig.torsoPivot.add(rig.leftShoulderPivot);
+
+        const lUp = createMinecraftBox(armW * PX, 6 * PX, 4 * PX, 32, 48, armW, 6, 4, 0);
+        lUp.position.y = -2 * PX;
+        rig.leftShoulderPivot.add(lUp);
+        rig.outerContainers.push(build3DBodyOuterVoxels(rig.leftShoulderPivot, armW, 12, 4, 48, 48, -2, 0, 6));
+
+        rig.leftElbowPivot = new THREE.Group();
+        rig.leftElbowPivot.position.set(0, -5 * PX, 0);
+        rig.leftElbowPivot.quaternion.copy(saved.lEl);
+        rig.leftShoulderPivot.add(rig.leftElbowPivot);
+
+        const lLow = createMinecraftBox(armW * PX, 6 * PX, 4 * PX, 32, 48, armW, 6, 4, 6);
+        lLow.position.y = -3 * PX;
+        rig.leftElbowPivot.add(lLow);
+        rig.outerContainers.push(build3DBodyOuterVoxels(rig.leftElbowPivot, armW, 12, 4, 48, 48, -3, 6, 6));
+
+        rig.rightShoulderPivot = new THREE.Group();
+        rig.rightShoulderPivot.position.set(-shoulderX, 11 * PX, 0);
+        rig.rightShoulderPivot.quaternion.copy(saved.rSh);
+        rig.torsoPivot.add(rig.rightShoulderPivot);
+
+        const rUp = createMinecraftBox(armW * PX, 6 * PX, 4 * PX, 40, 16, armW, 6, 4, 0);
+        rUp.position.y = -2 * PX;
+        rig.rightShoulderPivot.add(rUp);
+        rig.outerContainers.push(build3DBodyOuterVoxels(rig.rightShoulderPivot, armW, 12, 4, 40, 32, -2, 0, 6));
+
+        rig.rightElbowPivot = new THREE.Group();
+        rig.rightElbowPivot.position.set(0, -5 * PX, 0);
+        rig.rightElbowPivot.quaternion.copy(saved.rEl);
+        rig.rightShoulderPivot.add(rig.rightElbowPivot);
+
+        const rLow = createMinecraftBox(armW * PX, 6 * PX, 4 * PX, 40, 16, armW, 6, 4, 6);
+        rLow.position.y = -3 * PX;
+        rig.rightElbowPivot.add(rLow);
+        rig.outerContainers.push(build3DBodyOuterVoxels(rig.rightElbowPivot, armW, 12, 4, 40, 32, -3, 6, 6));
+
+        rig.handItemSlot = new THREE.Group();
+        rig.handItemSlot.position.set(0, -5.2 * PX, 1.5 * PX);
+        rig.rightElbowPivot.add(rig.handItemSlot);
+        updateHeldItemMesh();
+
+        rig.leftHipPivot = new THREE.Group();
+        rig.leftHipPivot.position.set(2 * PX, 0, 0);
+        rig.leftHipPivot.quaternion.copy(saved.lHip);
+        rig.hipsPivot.add(rig.leftHipPivot);
+
+        const lThigh = createMinecraftBox(4 * PX, 6 * PX, 4 * PX, 16, 48, 4, 6, 4, 0);
+        lThigh.position.y = -3 * PX;
+        rig.leftHipPivot.add(lThigh);
+        rig.outerContainers.push(build3DBodyOuterVoxels(rig.leftHipPivot, 4, 12, 4, 0, 48, -3, 0, 6));
+
+        rig.leftKneePivot = new THREE.Group();
+        rig.leftKneePivot.position.set(0, -6 * PX, 0);
+        rig.leftKneePivot.quaternion.copy(saved.lKn);
+        rig.leftHipPivot.add(rig.leftKneePivot);
+
+        const lShin = createMinecraftBox(4 * PX, 6 * PX, 4 * PX, 16, 48, 4, 6, 4, 6);
+        lShin.position.y = -3 * PX;
+        rig.leftKneePivot.add(lShin);
+        rig.outerContainers.push(build3DBodyOuterVoxels(rig.leftKneePivot, 4, 12, 4, 0, 48, -3, 6, 6));
+
+        rig.rightHipPivot = new THREE.Group();
+        rig.rightHipPivot.position.set(-2 * PX, 0, 0);
+        rig.rightHipPivot.quaternion.copy(saved.rHip);
+        rig.hipsPivot.add(rig.rightHipPivot);
+
+        const rThigh = createMinecraftBox(4 * PX, 6 * PX, 4 * PX, 0, 16, 4, 6, 4, 0);
+        rThigh.position.y = -3 * PX;
+        rig.rightHipPivot.add(rThigh);
+        rig.outerContainers.push(build3DBodyOuterVoxels(rig.rightHipPivot, 4, 12, 4, 0, 32, -3, 0, 6));
+
+        rig.rightKneePivot = new THREE.Group();
+        rig.rightKneePivot.position.set(0, -6 * PX, 0);
+        rig.rightKneePivot.quaternion.copy(saved.rKn);
+        rig.rightHipPivot.add(rig.rightKneePivot);
+
+        const rShin = createMinecraftBox(4 * PX, 6 * PX, 4 * PX, 0, 16, 4, 6, 4, 6);
+        rShin.position.y = -3 * PX;
+        rig.rightKneePivot.add(rShin);
+        rig.outerContainers.push(build3DBodyOuterVoxels(rig.rightKneePivot, 4, 12, 4, 0, 32, -3, 6, 6));
+
+        applyOuterLayerVisibility();
+        updateArmModelUI();
+      }
+
+      function applyOuterLayerVisibility() {
+        for (let i = 0; i < rig.outerContainers.length; i++) {
+          rig.outerContainers[i].visible = state.showOuterLayer;
+        }
+      }
+
+      // ---------- WAVE-PHASE 3D HAIR SPRING-DAMPER PHYSICS (NO FACE CLIPPING!) ----------
+      let prevHeadEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+      function updateHairPhysics(dt, t) {
+        if (!hairStrandObjs.length) return;
+        if (!state.hairPhysics || state.hairBounce <= 0.01) {
+          for (let i = 0; i < hairStrandObjs.length; i++) hairStrandObjs[i].pivot.rotation.set(0, 0, 0);
+          return;
+        }
+        const curEuler = new THREE.Euler().setFromQuaternion(rig.headPivot.quaternion, 'YXZ');
+        const safeDt = Math.min(0.05, Math.max(0.004, dt));
+        const velPitch = (curEuler.x - prevHeadEuler.x) / safeDt;
+        const velYaw = (curEuler.y - prevHeadEuler.y) / safeDt;
+        const velRoll = (curEuler.z - prevHeadEuler.z) / safeDt;
+        prevHeadEuler.copy(curEuler);
+
+        const b = state.hairBounce;
+        for (let i = 0; i < hairStrandObjs.length; i++) {
+          const s = hairStrandObjs[i];
+          const breathFlutter = Math.sin(t * 2.1 + s.phase) * 0.012 * b;
+          const targetHangX = Math.max(-0.36, Math.min(0.18, -curEuler.x * 0.35 - velPitch * 0.038 * b - Math.abs(velYaw) * 0.022 * b));
+          const targetHangZ = Math.max(-0.34, Math.min(0.34, -curEuler.z * 0.42 - velYaw * 0.048 * b - velRoll * 0.035 * b + breathFlutter));
+
+          s.velX += ((targetHangX - s.angleX) * s.stiffness - s.velX * s.damping) * safeDt;
+          s.velZ += ((targetHangZ - s.angleZ) * s.stiffness - s.velZ * s.damping) * safeDt;
+          s.angleX = Math.max(-0.42, Math.min(0.22, s.angleX + s.velX * safeDt));
+          s.angleZ = Math.max(-0.38, Math.min(0.38, s.angleZ + s.velZ * safeDt));
+
+          if (s.role === 'front') {
+            // Front bangs lift outward (-X rotation) when swinging and NEVER clip backward (+X > 0.01) into forehead/eyes!
+            s.pivot.rotation.x = Math.min(0.01, s.angleX - Math.abs(s.angleZ) * 0.22);
+            s.pivot.rotation.z = s.angleZ;
+            s.pivot.rotation.y = s.angleZ * 0.14;
+          } else if (s.role === 'back') {
+            // Back hair lifts outward (+X rotation) away from neck!
+            s.pivot.rotation.x = Math.max(-0.01, -s.angleX + Math.abs(s.angleZ) * 0.16);
+            s.pivot.rotation.z = s.angleZ * 0.6;
+          } else if (s.role === 'left') {
+            // Left temple (+X side): outward is -Z rotation? Wait: +Y x +X -> rotating +Z moves -Y outward to +X!
+            s.pivot.rotation.z = Math.max(-0.02, Math.abs(s.angleZ) * 0.45 + Math.max(0, s.angleZ) * 0.5);
+            s.pivot.rotation.x = s.angleX * 0.7;
+          } else if (s.role === 'right') {
+            // Right temple (-X side): rotating -Z moves -Y outward to -X!
+            s.pivot.rotation.z = Math.min(0.02, -Math.abs(s.angleZ) * 0.45 + Math.min(0, s.angleZ) * 0.5);
+            s.pivot.rotation.x = s.angleX * 0.7;
+          }
+        }
+      }
+
+      // ---------- HELD ITEMS ----------
+      function updateHeldItemMesh() {
+        if (!rig.handItemSlot) return;
+        while (rig.handItemSlot.children.length) rig.handItemSlot.remove(rig.handItemSlot.children[0]);
+        if (state.heldItem === 'none') return;
+
+        const itemGroup = new THREE.Group();
+        const woodMat = new THREE.MeshLambertMaterial({ color: 0x78492a });
+        const diamondMat = new THREE.MeshLambertMaterial({ color: 0x22d3ee, emissive: 0x083344 });
+        const darkDiamondMat = new THREE.MeshLambertMaterial({ color: 0x0284c7 });
+
+        if (state.heldItem === 'sword') {
+          const handle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.06), woodMat);
+          const guard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 0.07), darkDiamondMat);
+          guard.position.y = 0.12;
+          const blade = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.56, 0.05), diamondMat);
+          blade.position.y = 0.42;
+          itemGroup.add(handle, guard, blade);
+          itemGroup.rotation.x = Math.PI / 2.4;
+        } else if (state.heldItem === 'pickaxe') {
+          const stick = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.62, 0.055), woodMat);
+          stick.position.y = 0.22;
+          const headBar = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.08, 0.07), diamondMat);
+          headBar.position.y = 0.5;
+          const tipL = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.14, 0.07), darkDiamondMat);
+          tipL.position.set(-0.2, 0.43, 0);
+          const tipR = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.14, 0.07), darkDiamondMat);
+          tipR.position.set(0.2, 0.43, 0);
+          itemGroup.add(stick, headBar, tipL, tipR);
+          itemGroup.rotation.x = Math.PI / 2.5;
+          itemGroup.rotation.y = Math.PI / 2;
+        } else if (state.heldItem === 'torch') {
+          const stick = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.36, 0.07), woodMat);
+          stick.position.y = 0.12;
+          const flame = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.09, 0.085), new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+          flame.position.y = 0.34;
+          const torchLight = new THREE.PointLight(0xf97316, 1.3, 4.5);
+          torchLight.position.y = 0.4;
+          itemGroup.add(stick, flame, torchLight);
+          itemGroup.rotation.x = Math.PI / 4;
+        }
+        rig.handItemSlot.add(itemGroup);
+      }
+
+      // ---------- SKIN LOADING ----------
+      function applyPresetSkin(presetId) {
+        let chosen = PRESET_SKINS[0];
+        for (let i = 0; i < PRESET_SKINS.length; i++) {
+          if (PRESET_SKINS[i].id === presetId) { chosen = PRESET_SKINS[i]; break; }
+        }
+        rawSkinCtx.clearRect(0, 0, 64, 64);
+        chosen.draw(rawSkinCtx);
+        state.activeSkinName = chosen.name;
+        state.slimArms = chosen.slim;
+        processRawSkinToCleanSkin(true);
+        highlightPresetSkinButton(chosen.id);
+      }
+
+      function loadSkinFromImageElement(img, displayName) {
+        rawSkinCtx.clearRect(0, 0, 64, 64);
+        rawSkinCtx.imageSmoothingEnabled = false;
+
+        const tmp = document.createElement('canvas');
+        tmp.width = img.width; tmp.height = img.height;
+        const tCtx = tmp.getContext('2d', { willReadFrequently: true });
+        tCtx.drawImage(img, 0, 0);
+        const srcData = tCtx.getImageData(0, 0, img.width, img.height).data;
+
+        const isLegacyHalf = (Math.abs((img.width / img.height) - 2.0) < 0.08);
+        const targetRows = isLegacyHalf ? 32 : 64;
+        const outImg = rawSkinCtx.createImageData(64, 64);
+        const dst = outImg.data;
+
+        for (let y = 0; y < targetRows; y++) {
+          const sy = Math.min(img.height - 1, Math.floor(((y + 0.5) / targetRows) * img.height));
+          for (let x = 0; x < 64; x++) {
+            const sx = Math.min(img.width - 1, Math.floor(((x + 0.5) / 64) * img.width));
+            const sIdx = (sy * img.width + sx) * 4;
+            const dIdx = (y * 64 + x) * 4;
+            dst[dIdx] = srcData[sIdx];
+            dst[dIdx + 1] = srcData[sIdx + 1];
+            dst[dIdx + 2] = srcData[sIdx + 2];
+            dst[dIdx + 3] = srcData[sIdx + 3];
+          }
+        }
+        rawSkinCtx.putImageData(outImg, 0, 0);
+
+        if (isLegacyHalf) {
+          rawSkinCtx.drawImage(rawSkinCanvas, 4, 16, 4, 4, 20, 48, 4, 4);
+          rawSkinCtx.drawImage(rawSkinCanvas, 8, 16, 4, 4, 24, 48, 4, 4);
+          rawSkinCtx.drawImage(rawSkinCanvas, 4, 20, 4, 12, 20, 52, 4, 12);
+          rawSkinCtx.drawImage(rawSkinCanvas, 12, 20, 4, 12, 28, 52, 4, 12);
+          rawSkinCtx.drawImage(rawSkinCanvas, 0, 20, 4, 12, 24, 52, 4, 12);
+          rawSkinCtx.drawImage(rawSkinCanvas, 8, 20, 4, 12, 16, 52, 4, 12);
+          rawSkinCtx.drawImage(rawSkinCanvas, 44, 16, 4, 4, 36, 48, 4, 4);
+          rawSkinCtx.drawImage(rawSkinCanvas, 48, 16, 4, 4, 40, 48, 4, 4);
+          rawSkinCtx.drawImage(rawSkinCanvas, 44, 20, 4, 12, 36, 52, 4, 12);
+          rawSkinCtx.drawImage(rawSkinCanvas, 52, 20, 4, 12, 44, 52, 4, 12);
+          rawSkinCtx.drawImage(rawSkinCanvas, 40, 20, 4, 12, 40, 52, 4, 12);
+          rawSkinCtx.drawImage(rawSkinCanvas, 48, 20, 4, 12, 32, 52, 4, 12);
+        }
+
+        state.activeSkinName = displayName || 'Custom Skin';
+        processRawSkinToCleanSkin(true);
+        highlightPresetSkinButton('');
+        showToast('Muka & rambut 3D "' + state.activeSkinName + '" berhasil dideteksi & disesuaikan!', 'success');
+      }
+
+      // ---------- MICROPHONE LIP-SYNC ----------
+      let audioCtx = null, micStream = null, micAnalyser = null, micFreqData = null;
+
+      async function toggleMicrophone() {
+        const btnLbl = document.getElementById('btnMicLabel');
+        if (state.micActive) {
+          state.micActive = false;
+          if (micStream) {
+            const tr = micStream.getTracks();
+            for (let i = 0; i < tr.length; i++) tr[i].stop();
+            micStream = null;
+          }
+          state.faceState.micMouth = 0;
+          btnLbl.textContent = 'Mic Off';
+          showToast('Mikrofon dimatikan.', 'info');
+          return;
+        }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showToast('Browser tidak mendukung akses mikrofon.', 'error');
+          return;
+        }
+        try {
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!audioCtx) audioCtx = new AC();
+          if (audioCtx.state === 'suspended') await audioCtx.resume();
+          const source = audioCtx.createMediaStreamSource(micStream);
+          micAnalyser = audioCtx.createAnalyser();
+          micAnalyser.fftSize = 256;
+          micAnalyser.smoothingTimeConstant = 0.55;
+          source.connect(micAnalyser);
+          micFreqData = new Uint8Array(micAnalyser.frequencyBinCount);
+          state.micActive = true;
+          btnLbl.textContent = 'Mic Live';
+          showToast('Mikrofon aktif! Mulut karakter siap mengikuti suaramu.', 'success');
+        } catch (err) {
+          state.micActive = false;
+          btnLbl.textContent = 'Mic Off';
+          showToast('Izin mikrofon belum diberikan.', 'error');
+        }
+      }
+
+      function sampleMicVolume() {
+        if (!state.micActive || !micAnalyser || !micFreqData) {
+          state.faceState.micMouth = 0;
+          return;
+        }
+        micAnalyser.getByteFrequencyData(micFreqData);
+        let sum = 0;
+        const bins = Math.min(36, micFreqData.length);
+        for (let i = 2; i < bins; i++) sum += micFreqData[i];
+        state.faceState.micMouth = Math.min(1, Math.max(0, ((sum / (bins - 2)) - 14) / 95) * state.micGain);
+      }
+
+      // ---------- HOLISTIC MOTION SOLVER ----------
+      const DOWN_VEC = new THREE.Vector3(0, -1, 0);
+      const IDENTITY_QUAT = new THREE.Quaternion();
+
+      const targetQuats = {
+        torso: new THREE.Quaternion(),
+        head: new THREE.Quaternion(),
+        leftShoulder: new THREE.Quaternion(),
+        leftElbow: new THREE.Quaternion(),
+        rightShoulder: new THREE.Quaternion(),
+        rightElbow: new THREE.Quaternion(),
+        leftHip: new THREE.Quaternion(),
+        leftKnee: new THREE.Quaternion(),
+        rightHip: new THREE.Quaternion(),
+        rightKnee: new THREE.Quaternion()
+      };
+      const targetRootPos = new THREE.Vector3(0, 12 * PX, 0);
+
+      function dist2D(a, b) { const dx = a.x - b.x, dy = a.y - b.y; return Math.sqrt(dx * dx + dy * dy); }
+      function dist3D(a, b) { const dx = a.x - b.x, dy = a.y - b.y, dz = (a.z || 0) - (b.z || 0); return Math.sqrt(dx * dx + dy * dy + dz * dz); }
+
+      function solveVTuberArmTowardsCamera(shoulder2D, wrist2D, isAvatarLeft) {
+        const outSh = isAvatarLeft ? targetQuats.leftShoulder : targetQuats.rightShoulder;
+        const outEl = isAvatarLeft ? targetQuats.leftElbow : targetQuats.rightElbow;
+        const sideSign = isAvatarLeft ? 1 : -1;
+
+        if (!wrist2D) {
+          outSh.setFromEuler(new THREE.Euler(-0.1, 0, sideSign * 0.1));
+          outEl.setFromEuler(new THREE.Euler(state.bendJoints ? -0.22 : 0, 0, 0));
+          return false;
+        }
+
+        const mirrorSign = state.mirrorMode ? -1 : 1;
+        const dxScreen = (wrist2D.x - shoulder2D.x) * mirrorSign;
+        const dyScreen = (shoulder2D.y - wrist2D.y);
+
+        const raiseFactor = Math.max(0, Math.min(1.25, (dyScreen + 0.42) * 1.55));
+        const shPitch = -0.35 - raiseFactor * 0.85;
+        const shRoll = Math.max(-1.25, Math.min(1.25, dxScreen * 2.3 + sideSign * 0.12));
+        const shYaw = Math.max(-0.7, Math.min(0.7, -dxScreen * 0.9));
+
+        outSh.setFromEuler(new THREE.Euler(shPitch, shYaw, shRoll, 'YXZ'));
+
+        if (state.bendJoints) {
+          let elbowBend = -1.15 * Math.min(1, raiseFactor * 1.3);
+          if (dyScreen > 0.25) elbowBend *= Math.max(0.25, 1 - (dyScreen - 0.25) * 1.6);
+          const wristTilt = Math.max(-0.55, Math.min(0.55, (dxScreen - sideSign * 0.08) * 1.4));
+          outEl.setFromEuler(new THREE.Euler(elbowBend, 0, -wristTilt));
+        } else {
+          outEl.copy(IDENTITY_QUAT);
+        }
+        return true;
+      }
+
+      function applyHolisticResults(results) {
+        state.lastTrackTime = performance.now();
+        const fl = results.faceLandmarks, pl = results.poseLandmarks, pwl = results.poseWorldLandmarks;
+        const lHand = results.leftHandLandmarks, rHand = results.rightHandLandmarks;
+        const mirrorSign = state.mirrorMode ? -1 : 1;
+
+        if (fl && fl.length >= 468) {
+          document.getElementById('statHead').textContent = 'Live';
+          const pLC = fl[234], pRC = fl[454], pFH = fl[10], pCh = fl[152], pNo = fl[1];
+          const faceMidX = (pLC.x + pRC.x) * 0.5, faceMidY = (pFH.y + pCh.y) * 0.5;
+          const faceW = Math.max(0.04, dist2D(pLC, pRC)), faceH = Math.max(0.04, dist2D(pFH, pCh));
+
+          const rawYaw = ((pNo.x - faceMidX) / (faceW * 0.5)) * 0.95 * mirrorSign;
+          const rawPitch = ((pNo.y - faceMidY) / (faceH * 0.5)) * 1.05;
+          const rawRoll = Math.atan2(pRC.y - pLC.y, pRC.x - pLC.x) * mirrorSign;
+
+          if (state.calib.needsCalib) {
+            state.calib.yaw0 = rawYaw; state.calib.pitch0 = rawPitch; state.calib.roll0 = rawRoll;
+            if (pl && pl.length >= 13) {
+              state.calib.hipX0 = (pl[11].x + pl[12].x) * 0.5;
+              state.calib.hipY0 = (pl[11].y + pl[12].y) * 0.5;
+            }
+            state.calib.needsCalib = false;
+          }
+
+          const yaw = Math.max(-0.95, Math.min(0.95, (rawYaw - state.calib.yaw0) * 1.25));
+          const pitch = Math.max(-0.75, Math.min(0.75, (rawPitch - state.calib.pitch0) * 1.35));
+          const roll = Math.max(-0.75, Math.min(0.75, -(rawRoll - state.calib.roll0) * 1.1));
+          targetQuats.head.setFromEuler(new THREE.Euler(pitch, yaw, roll, 'YXZ'));
+
+          document.getElementById('pipStatusText').textContent =
+            'turn ' + Math.round(yaw * 57.3) + '° nod ' + Math.round(pitch * 57.3) + '° tilt ' + Math.round(roll * 57.3) + '°';
+
+          const earL = dist3D(fl[159], fl[145]) / Math.max(1e-4, dist3D(fl[33], fl[133]));
+          const earR = dist3D(fl[386], fl[374]) / Math.max(1e-4, dist3D(fl[362], fl[263]));
+          const bUL = Math.max(0, Math.min(1, (0.255 - earL) / 0.115));
+          const bUR = Math.max(0, Math.min(1, (0.255 - earR) / 0.115));
+          state.faceState.targetBlinkL = state.mirrorMode ? bUR : bUL;
+          state.faceState.targetBlinkR = state.mirrorMode ? bUL : bUR;
+
+          if (fl.length >= 478) {
+            const irisL = fl[468];
+            const rx = (irisL.x - fl[33].x) / Math.max(1e-4, fl[133].x - fl[33].x);
+            const ry = (irisL.y - fl[159].y) / Math.max(1e-4, fl[145].y - fl[159].y);
+            state.faceState.targetGazeX = (rx - 0.5) * 1.9 * mirrorSign;
+            state.faceState.targetGazeY = -(ry - 0.5) * 0.9;
+          } else {
+            state.faceState.targetGazeX = yaw * 0.45;
+            state.faceState.targetGazeY = -pitch * 0.35;
+          }
+
+          state.faceState.targetBrowRaise = Math.max(-0.2, Math.min(1, ((dist2D(fl[105], fl[159]) / faceH) - 0.11) * 9));
+          const mOpen = dist3D(fl[13], fl[14]);
+          const mWide = Math.max(1e-4, dist3D(fl[78], fl[308]));
+          state.faceState.faceMouth = Math.max(0, Math.min(1, ((mOpen / mWide) - 0.055) * 2.5 * state.faceMouthGain));
+          state.faceState.smile = Math.max(0, Math.min(1, ((mWide / faceW) - 0.36) * 4.5));
+        }
+
+        let leftArmTracked = false, rightArmTracked = false;
+        if (pl && pl.length >= 17) {
+          document.getElementById('statLegs').textContent = 'Live';
+          const shMidX = (pl[11].x + pl[12].x) * 0.5;
+          const leanZ = state.rootMotion ? Math.max(-0.35, Math.min(0.35, (shMidX - state.calib.hipX0) * -0.9 * mirrorSign)) : 0;
+          const twistY = ((pl[11].z || 0) - (pl[12].z || 0)) * 0.85 * mirrorSign;
+          targetQuats.torso.setFromEuler(new THREE.Euler(0, twistY, leanZ, 'YXZ'));
+
+          if (state.rootMotion) {
+            const dxRoot = (shMidX - state.calib.hipX0) * mirrorSign;
+            targetRootPos.x = Math.max(-0.85, Math.min(0.85, dxRoot * (state.framingMode === 'vtuber' ? 1.15 : 2.2)));
+          } else {
+            targetRootPos.x = 0;
+          }
+
+          const uLSh = pl[11], uRSh = pl[12];
+          const uLWrist = (lHand && lHand[0]) ? lHand[0] : ((pl[15] && (pl[15].visibility || 0) > 0.35 && pl[15].y < 0.98) ? pl[15] : null);
+          const uRWrist = (rHand && rHand[0]) ? rHand[0] : ((pl[16] && (pl[16].visibility || 0) > 0.35 && pl[16].y < 0.98) ? pl[16] : null);
+
+          if (state.framingMode === 'vtuber' || !pwl) {
+            if (state.mirrorMode) {
+              leftArmTracked = solveVTuberArmTowardsCamera(uRSh, uRWrist, true);
+              rightArmTracked = solveVTuberArmTowardsCamera(uLSh, uLWrist, false);
+            } else {
+              leftArmTracked = solveVTuberArmTowardsCamera(uLSh, uLWrist, true);
+              rightArmTracked = solveVTuberArmTowardsCamera(uRSh, uRWrist, false);
+            }
+            targetQuats.leftHip.copy(IDENTITY_QUAT);
+            targetQuats.rightHip.copy(IDENTITY_QUAT);
+            targetQuats.leftKnee.copy(IDENTITY_QUAT);
+            targetQuats.rightKnee.copy(IDENTITY_QUAT);
+            targetRootPos.y = 12 * PX;
+          } else {
+            const mpVec = function (lm) { return new THREE.Vector3(lm.x * mirrorSign, -lm.y, -lm.z); };
+            const iL = state.mirrorMode ? { s: 12, e: 14, w: 16, h: 24, k: 26, a: 28 } : { s: 11, e: 13, w: 15, h: 23, k: 25, a: 27 };
+            const iR = state.mirrorMode ? { s: 11, e: 13, w: 15, h: 23, k: 25, a: 27 } : { s: 12, e: 14, w: 16, h: 24, k: 26, a: 28 };
+
+            if ((pl[iL.w].visibility || 0) > 0.32) {
+              const vU = new THREE.Vector3().subVectors(mpVec(pwl[iL.e]), mpVec(pwl[iL.s])).normalize();
+              targetQuats.leftShoulder.setFromUnitVectors(DOWN_VEC, vU);
+              if (state.bendJoints) {
+                const vF = new THREE.Vector3().subVectors(mpVec(pwl[iL.w]), mpVec(pwl[iL.e])).normalize();
+                vF.applyQuaternion(targetQuats.leftShoulder.clone().invert());
+                targetQuats.leftElbow.setFromUnitVectors(DOWN_VEC, vF);
+              }
+              leftArmTracked = true;
+            }
+            if ((pl[iR.w].visibility || 0) > 0.32) {
+              const vU = new THREE.Vector3().subVectors(mpVec(pwl[iR.e]), mpVec(pwl[iR.s])).normalize();
+              targetQuats.rightShoulder.setFromUnitVectors(DOWN_VEC, vU);
+              if (state.bendJoints) {
+                const vF = new THREE.Vector3().subVectors(mpVec(pwl[iR.w]), mpVec(pwl[iR.e])).normalize();
+                vF.applyQuaternion(targetQuats.rightShoulder.clone().invert());
+                targetQuats.rightElbow.setFromUnitVectors(DOWN_VEC, vF);
+              }
+              rightArmTracked = true;
+            }
+            if ((pl[iL.k].visibility || 0) > 0.35) {
+              const vT = new THREE.Vector3().subVectors(mpVec(pwl[iL.k]), mpVec(pwl[iL.h])).normalize();
+              targetQuats.leftHip.setFromUnitVectors(DOWN_VEC, vT);
+              if (state.bendJoints) {
+                const vS = new THREE.Vector3().subVectors(mpVec(pwl[iL.a]), mpVec(pwl[iL.k])).normalize();
+                vS.applyQuaternion(targetQuats.leftHip.clone().invert());
+                targetQuats.leftKnee.setFromUnitVectors(DOWN_VEC, vS);
+              }
+            }
+            if ((pl[iR.k].visibility || 0) > 0.35) {
+              const vT = new THREE.Vector3().subVectors(mpVec(pwl[iR.k]), mpVec(pwl[iR.h])).normalize();
+              targetQuats.rightHip.setFromUnitVectors(DOWN_VEC, vT);
+              if (state.bendJoints) {
+                const vS = new THREE.Vector3().subVectors(mpVec(pwl[iR.a]), mpVec(pwl[iR.k])).normalize();
+                vS.applyQuaternion(targetQuats.rightHip.clone().invert());
+                targetQuats.rightKnee.setFromUnitVectors(DOWN_VEC, vS);
+              }
+            }
+          }
+        }
+
+        document.getElementById('armsDetectedText').textContent =
+          (leftArmTracked && rightArmTracked) ? 'arms L R' : (leftArmTracked ? 'arms R' : (rightArmTracked ? 'arms L' : 'arms —'));
+        document.getElementById('statArms').textContent = (leftArmTracked || rightArmTracked) ? 'Live' : 'Siaga';
+      }
+
+      // ---------- DEMO POSES ----------
+      function updateDemoPose(t) {
+        const e = new THREE.Euler();
+        targetRootPos.set(0, 12 * PX, 0);
+
+        const blinkCycle = t % 3.6;
+        const autoBlink = (blinkCycle > 3.38 && blinkCycle < 3.54) ? 1.0 : 0.0;
+        state.faceState.targetBlinkL = autoBlink;
+        state.faceState.targetBlinkR = autoBlink;
+        state.faceState.targetGazeX = Math.sin(t * 0.9) * 0.38;
+        state.faceState.targetGazeY = Math.cos(t * 0.7) * 0.14;
+
+        if (state.demoMode === 'vtuber') {
+          if (!state.micActive) {
+            const talkWave = Math.max(0, Math.sin(t * 7.5) * Math.sin(t * 2.1));
+            state.faceState.faceMouth = talkWave > 0.18 ? talkWave * 0.75 : 0;
+          }
+          targetQuats.torso.setFromEuler(e.set(0, Math.sin(t * 1.1) * 0.12, Math.sin(t * 0.9) * 0.05));
+          targetQuats.head.setFromEuler(e.set(Math.sin(t * 1.9) * 0.15, Math.sin(t * 1.25) * 0.28, Math.cos(t * 1.4) * 0.12, 'YXZ'));
+          targetQuats.leftShoulder.setFromEuler(e.set(-0.92 + Math.sin(t * 2.6) * 0.18, -0.22, 0.38 + Math.cos(t * 2.2) * 0.14, 'YXZ'));
+          targetQuats.leftElbow.setFromEuler(e.set(state.bendJoints ? (-0.95 + Math.sin(t * 3.1) * 0.2) : 0, 0, -0.15));
+          targetQuats.rightShoulder.setFromEuler(e.set(-0.92 + Math.cos(t * 2.4) * 0.18, 0.22, -0.38 - Math.sin(t * 2.1) * 0.14, 'YXZ'));
+          targetQuats.rightElbow.setFromEuler(e.set(state.bendJoints ? (-0.95 + Math.cos(t * 2.9) * 0.2) : 0, 0, 0.15));
+          targetQuats.leftHip.copy(IDENTITY_QUAT);
+          targetQuats.rightHip.copy(IDENTITY_QUAT);
+          targetQuats.leftKnee.copy(IDENTITY_QUAT);
+          targetQuats.rightKnee.copy(IDENTITY_QUAT);
+        } else if (state.demoMode === 'wave') {
+          state.faceState.faceMouth = 0.35 + Math.sin(t * 6) * 0.2;
+          targetQuats.torso.setFromEuler(e.set(0, Math.sin(t * 1.4) * 0.15, 0));
+          targetQuats.head.setFromEuler(e.set(0.05, Math.sin(t * 1.4) * 0.24, Math.sin(t * 2.8) * 0.1));
+          targetQuats.rightShoulder.setFromEuler(e.set(-0.65, 0, -2.1 + Math.sin(t * 6.0) * 0.35));
+          targetQuats.rightElbow.setFromEuler(e.set(state.bendJoints ? -0.45 : 0, 0, 0));
+          targetQuats.leftShoulder.setFromEuler(e.set(-0.85, -0.2, 0.35));
+          targetQuats.leftElbow.setFromEuler(e.set(state.bendJoints ? -0.9 : 0, 0, 0));
+        } else if (state.demoMode === 'dance') {
+          const beat = t * 5.2;
+          state.faceState.faceMouth = Math.abs(Math.sin(beat)) * 0.5;
+          targetRootPos.y = 12 * PX + Math.abs(Math.sin(beat)) * 0.1 - 0.04;
+          targetRootPos.x = Math.sin(beat * 0.5) * 0.22;
+          targetQuats.torso.setFromEuler(e.set(0.08, Math.sin(beat * 0.5) * 0.35, Math.cos(beat * 0.5) * 0.14));
+          targetQuats.head.setFromEuler(e.set(Math.sin(beat) * 0.18, -Math.sin(beat * 0.5) * 0.25, Math.sin(beat) * 0.14));
+          targetQuats.leftShoulder.setFromEuler(e.set(-0.9 + Math.sin(beat) * 0.6, 0, 0.55 + Math.cos(beat) * 0.35));
+          targetQuats.rightShoulder.setFromEuler(e.set(-0.9 - Math.sin(beat) * 0.6, 0, -0.55 + Math.cos(beat) * 0.35));
+          targetQuats.leftElbow.setFromEuler(e.set(state.bendJoints ? -0.85 : 0, 0, 0));
+          targetQuats.rightElbow.setFromEuler(e.set(state.bendJoints ? -0.85 : 0, 0, 0));
+          targetQuats.leftHip.setFromEuler(e.set(-Math.max(0, Math.sin(beat * 0.5)) * 0.65, 0, 0.1));
+          targetQuats.rightHip.setFromEuler(e.set(-Math.max(0, -Math.sin(beat * 0.5)) * 0.65, 0, -0.1));
+          targetQuats.leftKnee.setFromEuler(e.set(state.bendJoints ? Math.max(0, Math.sin(beat * 0.5)) * 0.9 : 0, 0, 0));
+          targetQuats.rightKnee.setFromEuler(e.set(state.bendJoints ? Math.max(0, -Math.sin(beat * 0.5)) * 0.9 : 0, 0, 0));
+        } else if (state.demoMode === 'run') {
+          const pace = t * 8.0;
+          state.faceState.faceMouth = 0;
+          targetRootPos.y = 12 * PX + Math.abs(Math.cos(pace)) * 0.08;
+          targetQuats.torso.setFromEuler(e.set(0.18, Math.sin(pace) * 0.16, 0));
+          targetQuats.head.setFromEuler(e.set(-0.1, Math.sin(pace * 0.5) * 0.1, 0));
+          targetQuats.leftShoulder.setFromEuler(e.set(Math.sin(pace) * 0.95, 0, 0.1));
+          targetQuats.rightShoulder.setFromEuler(e.set(-Math.sin(pace) * 0.95, 0, -0.1));
+          targetQuats.leftElbow.setFromEuler(e.set(state.bendJoints ? -0.65 : 0, 0, 0));
+          targetQuats.rightElbow.setFromEuler(e.set(state.bendJoints ? -0.65 : 0, 0, 0));
+          targetQuats.leftHip.setFromEuler(e.set(-Math.sin(pace) * 0.95, 0, 0));
+          targetQuats.rightHip.setFromEuler(e.set(Math.sin(pace) * 0.95, 0, 0));
+          targetQuats.leftKnee.setFromEuler(e.set(state.bendJoints ? Math.max(0, Math.sin(pace + 1.1)) * 0.95 : 0, 0, 0));
+          targetQuats.rightKnee.setFromEuler(e.set(state.bendJoints ? Math.max(0, -Math.sin(pace + 1.1)) * 0.95 : 0, 0, 0));
+        } else if (state.demoMode === 'combat') {
+          const swing = Math.sin(t * 4.5);
+          state.faceState.faceMouth = 0.2;
+          targetQuats.torso.setFromEuler(e.set(0.1, swing * 0.4, 0));
+          targetQuats.head.setFromEuler(e.set(0, -swing * 0.25, 0));
+          targetQuats.rightShoulder.setFromEuler(e.set(-1.1 + swing * 0.85, -0.25, -0.35));
+          targetQuats.rightElbow.setFromEuler(e.set(state.bendJoints ? -0.65 : 0, 0, 0));
+          targetQuats.leftShoulder.setFromEuler(e.set(-0.55, 0.3, 0.25));
+          targetQuats.leftElbow.setFromEuler(e.set(state.bendJoints ? -0.7 : 0, 0, 0));
+        } else if (state.demoMode === 'idle') {
+          state.faceState.faceMouth = 0;
+          targetQuats.torso.setFromEuler(e.set(Math.sin(t * 1.8) * 0.02, 0, 0));
+          targetQuats.head.setFromEuler(e.set(Math.sin(t * 1.1) * 0.05, Math.sin(t * 0.7) * 0.14, 0));
+          targetQuats.leftShoulder.setFromEuler(e.set(-0.08, 0, 0.08));
+          targetQuats.rightShoulder.setFromEuler(e.set(-0.08, 0, -0.08));
+          targetQuats.leftElbow.copy(IDENTITY_QUAT);
+          targetQuats.rightElbow.copy(IDENTITY_QUAT);
+          targetQuats.leftHip.copy(IDENTITY_QUAT);
+          targetQuats.rightHip.copy(IDENTITY_QUAT);
+        } else {
+          const phase = (Math.sin(t * 2.8) + 1) * 0.5;
+          const crouch = Math.max(0, 0.5 - phase) * 2;
+          const jump = Math.max(0, phase - 0.55) * 2.2;
+          targetRootPos.y = 12 * PX - crouch * 0.22 + jump * 0.24;
+          targetQuats.torso.setFromEuler(e.set(crouch * 0.35, 0, 0));
+          targetQuats.head.setFromEuler(e.set(-crouch * 0.2, 0, 0));
+          targetQuats.leftShoulder.setFromEuler(e.set(-jump * 2.0 - crouch * 0.6, 0, 0.25));
+          targetQuats.rightShoulder.setFromEuler(e.set(-jump * 2.0 - crouch * 0.6, 0, -0.25));
+          targetQuats.leftHip.setFromEuler(e.set(-crouch * 1.0, 0, 0.08));
+          targetQuats.rightHip.setFromEuler(e.set(-crouch * 1.0, 0, -0.08));
+          targetQuats.leftKnee.setFromEuler(e.set(state.bendJoints ? crouch * 1.6 : 0, 0, 0));
+          targetQuats.rightKnee.setFromEuler(e.set(state.bendJoints ? crouch * 1.6 : 0, 0, 0));
+        }
+      }
+
+      // ---------- MEDIAPIPE HOLISTIC WEBCAM PIPELINE ----------
+      let holisticInstance = null, activeStream = null, trackBusy = false;
+      const webcamVideo = document.getElementById('webcamInputEl');
+      const arBgVideo = document.getElementById('arBgVideoEl');
+      const skelCanvas = document.getElementById('skeletonCanvas');
+      const skelCtx = skelCanvas.getContext('2d');
+      const POSE_LINES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24]];
+      const HAND_LINES = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 8], [0, 9], [9, 12], [0, 13], [13, 16], [0, 17], [17, 20]];
+
+      function drawPipOverlay(results) {
+        const w = skelCanvas.width, h = skelCanvas.height;
+        skelCtx.save();
+        skelCtx.clearRect(0, 0, w, h);
+        if (state.mirrorMode) { skelCtx.translate(w, 0); skelCtx.scale(-1, 1); }
+        if (results.image) skelCtx.drawImage(results.image, 0, 0, w, h);
+
+        if (results.poseLandmarks) {
+          const pl = results.poseLandmarks;
+          skelCtx.strokeStyle = '#38bdf8';
+          skelCtx.lineWidth = 2.4;
+          for (let i = 0; i < POSE_LINES.length; i++) {
+            const a = pl[POSE_LINES[i][0]], b = pl[POSE_LINES[i][1]];
+            if (!a || !b || (a.visibility || 0) < 0.25 || (b.visibility || 0) < 0.25) continue;
+            skelCtx.beginPath(); skelCtx.moveTo(a.x * w, a.y * h); skelCtx.lineTo(b.x * w, b.y * h); skelCtx.stroke();
+          }
+        }
+        if (results.faceLandmarks && results.faceLandmarks.length >= 468) {
+          const fl = results.faceLandmarks;
+          const x0 = fl[234].x * w, x1 = fl[454].x * w, y0 = fl[10].y * h, y1 = fl[152].y * h;
+          skelCtx.strokeStyle = 'rgba(255,255,255,0.75)';
+          skelCtx.lineWidth = 1.5;
+          skelCtx.strokeRect(Math.min(x0, x1) - 4, Math.min(y0, y1) - 4, Math.abs(x1 - x0) + 8, Math.abs(y1 - y0) + 8);
+          const pts = [33, 133, 362, 263, 1, 13, 14, 78, 308];
+          skelCtx.fillStyle = '#fb7185';
+          for (let i = 0; i < pts.length; i++) {
+            const p = fl[pts[i]];
+            skelCtx.beginPath(); skelCtx.arc(p.x * w, p.y * h, 2.2, 0, Math.PI * 2); skelCtx.fill();
+          }
+        }
+        const hands = [results.leftHandLandmarks, results.rightHandLandmarks];
+        skelCtx.strokeStyle = '#34d399';
+        skelCtx.lineWidth = 1.8;
+        for (let hIdx = 0; hIdx < hands.length; hIdx++) {
+          const hl = hands[hIdx];
+          if (!hl) continue;
+          for (let i = 0; i < HAND_LINES.length; i++) {
+            const a = hl[HAND_LINES[i][0]], b = hl[HAND_LINES[i][1]];
+            skelCtx.beginPath(); skelCtx.moveTo(a.x * w, a.y * h); skelCtx.lineTo(b.x * w, b.y * h); skelCtx.stroke();
+          }
+        }
+        skelCtx.restore();
+      }
+
+      async function initHolisticEngine() {
+        if (holisticInstance) return holisticInstance;
+        if (typeof window.Holistic === 'undefined') {
+          await new Promise(function (resolve, reject) {
+            const sc = document.createElement('script');
+            sc.src = 'https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/holistic.js';
+            sc.onload = resolve;
+            sc.onerror = function () { reject(new Error('Gagal memuat MediaPipe Holistic.')); };
+            document.head.appendChild(sc);
+          });
+        }
+        holisticInstance = new window.Holistic({
+          locateFile: function (file) { return 'https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/' + file; }
+        });
+        holisticInstance.setOptions({
+          modelComplexity: 1, smoothLandmarks: true, refineFaceLandmarks: true,
+          minDetectionConfidence: 0.5, minTrackingConfidence: 0.5
+        });
+        holisticInstance.onResults(function (results) {
+          drawPipOverlay(results);
+          applyHolisticResults(results);
+        });
+        await holisticInstance.initialize();
+        state.holisticReady = true;
+        return holisticInstance;
+      }
+
+      async function populateCameraList() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+        try {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const select = document.getElementById('cameraDeviceSelect');
+          const cur = select.value;
+          const cams = devices.filter(function (d) { return d.kind === 'videoinput'; });
+          if (!cams.length) return;
+          select.innerHTML = '';
+          for (let i = 0; i < cams.length; i++) {
+            const opt = document.createElement('option');
+            opt.value = cams[i].deviceId;
+            opt.textContent = cams[i].label || ('Kamera ' + (i + 1));
+            select.appendChild(opt);
+          }
+          if (cur) select.value = cur;
+        } catch (e) {}
+      }
+
+      function stopCameraStreamOnly() {
+        if (activeStream) {
+          const tracks = activeStream.getTracks();
+          for (let i = 0; i < tracks.length; i++) tracks[i].stop();
+          activeStream = null;
+        }
+        webcamVideo.srcObject = null;
+        arBgVideo.srcObject = null;
+      }
+
+      async function startCameraTracking(specificDeviceId) {
+        if (state.cameraStarting) return;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showToast('Browser tidak mendukung akses webcam.', 'error');
+          return;
+        }
+        state.cameraStarting = true;
+        const btnLabel = document.getElementById('btnCameraLabel');
+        const pipDot = document.getElementById('pipStatusDot');
+        btnLabel.textContent = 'Loading AI...';
+        try {
+          stopCameraStreamOnly();
+          const constraints = { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' };
+          if (specificDeviceId) { delete constraints.facingMode; constraints.deviceId = { exact: specificDeviceId }; }
+          const stream = await navigator.mediaDevices.getUserMedia({ video: constraints, audio: false });
+          activeStream = stream;
+          webcamVideo.srcObject = stream;
+          arBgVideo.srcObject = stream;
+          await webcamVideo.play();
+          if (state.bgMode === 'ar') arBgVideo.play().catch(function () {});
+          await populateCameraList();
+          await initHolisticEngine();
+
+          state.cameraActive = true;
+          state.calib.needsCalib = true;
+          document.getElementById('pipPlaceholder').classList.add('hidden');
+          btnLabel.textContent = 'Stop Webcam';
+          document.getElementById('trackingBadge').textContent = 'Tracking';
+          pipDot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+          showToast('VTuber Tracking aktif! Kedip, bicara, goyangkan rambut 3D & angkat tanganmu!', 'success');
+        } catch (err) {
+          state.cameraActive = false;
+          btnLabel.textContent = 'Start Webcam';
+          pipDot.className = 'w-2 h-2 rounded-full bg-rose-400';
+          showToast('Izin kamera belum diberikan atau diblokir di preview. Buka di tab browser penuh / Vercel!', 'error');
+        } finally {
+          state.cameraStarting = false;
+        }
+      }
+
+      function stopCameraTracking() {
+        state.cameraActive = false;
+        stopCameraStreamOnly();
+        document.getElementById('pipPlaceholder').classList.remove('hidden');
+        document.getElementById('btnCameraLabel').textContent = 'Start Webcam';
+        document.getElementById('trackingBadge').textContent = 'Demo VTuber';
+        document.getElementById('pipStatusDot').className = 'w-2 h-2 rounded-full bg-amber-400';
+        document.getElementById('armsDetectedText').textContent = 'arms —';
+        if (state.bgMode === 'ar') setBackgroundMode('darkblue');
+        showToast('Webcam dimatikan.', 'info');
+      }
+
+      // ---------- 3D BIOMES & BACKGROUNDS ----------
+      function clearBiome3D() {
+        while (biomeGroup.children.length) biomeGroup.remove(biomeGroup.children[0]);
+        animatedBiomeItems = [];
+        scene.fog = null;
+      }
+
+      function buildBiome3D(mode) {
+        clearBiome3D();
+        if (mode === 'overworld') {
+          renderer.setClearColor(0x60a5fa, 1);
+          scene.fog = new THREE.FogExp2(0x93c5fd, 0.038);
+          const island = new THREE.Mesh(new THREE.BoxGeometry(11, 0.5, 11), new THREE.MeshLambertMaterial({ color: 0x4ade80 }));
+          island.position.y = -0.25;
+          const trunk = new THREE.Mesh(new THREE.BoxGeometry(0.6, 2.4, 0.6), new THREE.MeshLambertMaterial({ color: 0x713f12 }));
+          trunk.position.set(-2.6, 1.2, -2.5);
+          const leaves = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.4, 2.2), new THREE.MeshLambertMaterial({ color: 0x16a34a }));
+          leaves.position.set(-2.6, 2.6, -2.5);
+          biomeGroup.add(island, trunk, leaves);
+          const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.88 });
+          for (let i = 0; i < 4; i++) {
+            const cloud = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.35, 1.2), cloudMat);
+            cloud.position.set(-5 + i * 3.5, 3.8 + (i % 2) * 0.4, -5 - (i % 3) * 1.4);
+            biomeGroup.add(cloud);
+            animatedBiomeItems.push({ mesh: cloud, type: 'cloud', speed: 0.25 + i * 0.05 });
+          }
+        } else if (mode === 'sunset') {
+          renderer.setClearColor(0x311042, 1);
+          scene.fog = new THREE.FogExp2(0xf97316, 0.032);
+          const beach = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.4, 5.5), new THREE.MeshLambertMaterial({ color: 0xfde047 }));
+          beach.position.y = -0.2;
+          const ocean = new THREE.Mesh(new THREE.BoxGeometry(26, 0.4, 26), new THREE.MeshLambertMaterial({ color: 0x0284c7, transparent: true, opacity: 0.85 }));
+          ocean.position.y = -0.32;
+          const sunMesh = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.4, 0.2), new THREE.MeshBasicMaterial({ color: 0xfb923c }));
+          sunMesh.position.set(0, 2.3, -12);
+          biomeGroup.add(beach, ocean, sunMesh);
+          animatedBiomeItems.push({ mesh: ocean, type: 'wave' });
+        } else if (mode === 'nether') {
+          renderer.setClearColor(0x2a0808, 1);
+          scene.fog = new THREE.FogExp2(0x450a0a, 0.05);
+          const nMat = new THREE.MeshLambertMaterial({ color: 0x7f1d1d });
+          const platform = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.5, 6.5), nMat);
+          platform.position.y = -0.25;
+          const lavaSea = new THREE.Mesh(new THREE.BoxGeometry(24, 0.3, 24), new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+          lavaSea.position.y = -0.45;
+          biomeGroup.add(platform, lavaSea);
+          for (let i = 0; i < 4; i++) {
+            const p = new THREE.Mesh(new THREE.BoxGeometry(0.8, 6, 0.8), nMat);
+            p.position.set(i < 2 ? -3.2 : 3.2, 2.5, i % 2 === 0 ? -3.2 : -6.0);
+            biomeGroup.add(p);
+          }
+        } else if (mode === 'theend') {
+          renderer.setClearColor(0x090414, 1);
+          scene.fog = new THREE.FogExp2(0x1e1b4b, 0.04);
+          const endIsland = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.5, 7.5), new THREE.MeshLambertMaterial({ color: 0xfef08a }));
+          endIsland.position.y = -0.25;
+          biomeGroup.add(endIsland);
+          const coords = [[-3.0, -3.5, 4.0], [3.2, -4.0, 4.8], [0, -6.0, 5.5]];
+          for (let i = 0; i < coords.length; i++) {
+            const c = coords[i];
+            const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.0, c[2], 1.0), new THREE.MeshLambertMaterial({ color: 0x1e1b2e }));
+            pillar.position.set(c[0], c[2] / 2, c[1]);
+            const crystal = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.42), new THREE.MeshBasicMaterial({ color: 0xe879f9 }));
+            crystal.position.set(c[0], c[2] + 0.5, c[1]);
+            biomeGroup.add(pillar, crystal);
+            animatedBiomeItems.push({ mesh: crystal, type: 'crystal', baseY: c[2] + 0.5, phase: i });
+          }
+        }
+      }
+
+      function setBackgroundMode(mode, extraValue) {
+        const stage = document.getElementById('stageContainer');
+        const bgVideo = document.getElementById('bgVideoEl');
+        const arVideo = document.getElementById('arBgVideoEl');
+        const bgLabel = document.getElementById('activeBgLabel');
+
+        state.bgMode = mode;
+        bgVideo.classList.add('hidden'); bgVideo.pause();
+        arVideo.classList.add('hidden');
+        stage.style.backgroundImage = 'none';
+        clearBiome3D();
+
+        if (mode === 'darkblue') {
+          state.solidColor = '#111927';
+          stage.style.backgroundColor = '#111927';
+          renderer.setClearColor(0x111927, 1);
+          if (bgLabel) bgLabel.textContent = 'Biru Gelap';
+        } else if (mode === 'solid') {
+          const hex = extraValue || state.solidColor || '#111927';
+          state.solidColor = hex;
+          stage.style.backgroundColor = hex;
+          renderer.setClearColor(new THREE.Color(hex), 1);
+          if (bgLabel) bgLabel.textContent = hex.toUpperCase();
+        } else if (mode === 'image') {
+          renderer.setClearColor(0x000000, 0);
+          stage.style.backgroundImage = 'url("' + extraValue + '")';
+          if (bgLabel) bgLabel.textContent = 'Gambar Custom';
+        } else if (mode === 'video') {
+          renderer.setClearColor(0x000000, 0);
+          bgVideo.src = extraValue;
+          bgVideo.classList.remove('hidden');
+          bgVideo.play().catch(function () {});
+          if (bgLabel) bgLabel.textContent = 'Video Custom';
+        } else if (mode === 'ar') {
+          renderer.setClearColor(0x000000, 0);
+          arVideo.classList.remove('hidden');
+          if (!state.cameraActive) startCameraTracking();
+          if (bgLabel) bgLabel.textContent = 'Kamera AR Live';
+        } else {
+          buildBiome3D(mode);
+          const names = { overworld: 'Overworld 3D', sunset: 'Pantai Sunset', nether: 'Nether Fortress', theend: 'The End Void' };
+          if (bgLabel) bgLabel.textContent = names[mode] || mode;
+        }
+
+        const btns = document.querySelectorAll('.bg-preset-btn');
+        for (let i = 0; i < btns.length; i++) {
+          const isMatch = btns[i].getAttribute('data-bg') === mode;
+          btns[i].className = 'bg-preset-btn rounded-xl p-2.5 text-left transition border ' + (
+            isMatch ? 'border-sky-400 bg-sky-500/20' : 'border-slate-700/80 bg-slate-900/70 hover:bg-slate-800/80'
+          );
+        }
+      }
+
+      function setFramingMode(mode) {
+        state.framingMode = mode;
+        if (mode === 'vtuber') {
+          orbitState.theta = 0; orbitState.phi = 0.04; orbitState.distance = 2.15; orbitState.targetY = 1.44;
+          state.showFloorGrid = false; floorGroup.visible = false;
+          document.getElementById('chkShowFloorGrid').checked = false;
+          document.getElementById('framingQuickLabel').textContent = 'Mode: VTuber';
+          document.getElementById('btnModeVtuber').className = 'py-2 px-2.5 rounded-xl text-xs font-semibold border border-sky-400 bg-sky-500/20 text-sky-200 text-left';
+          document.getElementById('btnModeFullBody').className = 'py-2 px-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-900/70 text-slate-300 hover:bg-slate-800 text-left';
+        } else {
+          orbitState.theta = 0; orbitState.phi = 0.12; orbitState.distance = 4.6; orbitState.targetY = 1.05;
+          state.showFloorGrid = true; floorGroup.visible = true;
+          document.getElementById('chkShowFloorGrid').checked = true;
+          document.getElementById('framingQuickLabel').textContent = 'Mode: Full-Body';
+          document.getElementById('btnModeFullBody').className = 'py-2 px-2.5 rounded-xl text-xs font-semibold border border-sky-400 bg-sky-500/20 text-sky-200 text-left';
+          document.getElementById('btnModeVtuber').className = 'py-2 px-2.5 rounded-xl text-xs font-semibold border border-slate-700 bg-slate-900/70 text-slate-300 hover:bg-slate-800 text-left';
+        }
+        updateCameraFromOrbit();
+      }
+
+      // ---------- SNAPSHOT & RECORDING ----------
+      let mediaRecorder = null, recordedChunks = [];
+
+      function takeSnapshot() {
+        renderer.render(scene, camera);
+        const a = document.createElement('a');
+        a.download = 'minecap-vtuber.png';
+        a.href = renderer.domElement.toDataURL('image/png');
+        a.click();
+        showToast('Foto PNG disimpan!', 'success');
+      }
+
+      function toggleVideoRecording() {
+        const dot = document.getElementById('recordDot');
+        const label = document.getElementById('recordLabel');
+        if (!state.recording) {
+          if (!renderer.domElement.captureStream || typeof window.MediaRecorder === 'undefined') {
+            showToast('Browser tidak mendukung perekaman WebM.', 'error');
+            return;
+          }
+          const stream = renderer.domElement.captureStream(30);
+          recordedChunks = [];
+          mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+          mediaRecorder.ondataavailable = function (e) { if (e.data && e.data.size > 0) recordedChunks.push(e.data); };
+          mediaRecorder.onstop = function () {
+            const blob = new Blob(recordedChunks, { type: 'video/webm' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = 'minecap-vtuber.webm'; a.click();
+            setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+            showToast('Video gerakan VTuber (.webm) diunduh!', 'success');
+          };
+          mediaRecorder.start();
+          state.recording = true;
+          dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-400 animate-ping';
+          if (label) label.textContent = 'Stop';
+          showToast('Merekam... Klik Stop untuk menyimpan video.', 'info');
+        } else {
+          if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+          state.recording = false;
+          dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+          if (label) label.textContent = 'Rekam';
+        }
+      }
+
+      // ---------- UI BINDING ----------
+      function updateArmModelUI() {
+        const txt = document.getElementById('armModelText');
+        if (txt) txt.textContent = state.slimArms ? 'Slim (3px VTuber)' : 'Classic (4px Steve)';
+      }
+
+      function highlightPresetSkinButton(activeId) {
+        const btns = document.querySelectorAll('.preset-skin-btn');
+        for (let i = 0; i < btns.length; i++) {
+          const isSel = btns[i].getAttribute('data-skin-id') === activeId;
+          btns[i].className = 'preset-skin-btn rounded-xl p-2 border text-left transition ' + (
+            isSel ? 'border-sky-400 bg-sky-500/20' : 'border-slate-700/80 bg-slate-900/70 hover:bg-slate-800'
+          );
+        }
+      }
+
+      function renderPresetSkinsGrid() {
+        const grid = document.getElementById('presetSkinsGrid');
+        grid.innerHTML = '';
+        for (let i = 0; i < PRESET_SKINS.length; i++) {
+          const item = PRESET_SKINS[i];
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.setAttribute('data-skin-id', item.id);
+          btn.className = 'preset-skin-btn rounded-xl p-2 border border-slate-700/80 bg-slate-900/70 hover:bg-slate-800 text-left transition';
+          btn.innerHTML =
+            '<div class="flex items-center gap-1.5">' +
+              '<span class="w-3 h-3 rounded shrink-0" style="background:' + item.swatch[0] + '"></span>' +
+              '<span class="w-3 h-3 rounded shrink-0" style="background:' + item.swatch[1] + '"></span>' +
+              '<span class="text-[11px] font-semibold text-white truncate">' + item.name + '</span>' +
+            '</div>';
+          btn.addEventListener('click', function () {
+            applyPresetSkin(item.id);
+            showToast('Skin, Muka & Rambut 3D: ' + item.name, 'info');
+          });
+          grid.appendChild(btn);
+        }
+      }
+
+      function handleDroppedOrPickedFile(file, forceTarget) {
+        if (!file) return;
+        if (file.type.indexOf('video/') === 0) {
+          setBackgroundMode('video', URL.createObjectURL(file));
+          showToast('Video background "' + file.name + '" dipasang!', 'success');
+          return;
+        }
+        if (file.type.indexOf('image/') === 0) {
+          const reader = new FileReader();
+          reader.onload = function (ev) {
+            const img = new Image();
+            img.onload = function () {
+              const ratio = img.width / img.height;
+              const looksLikeSkin = (Math.abs(ratio - 1.0) < 0.06 && img.width <= 1024) || (Math.abs(ratio - 2.0) < 0.06 && img.width <= 1024);
+              if (forceTarget === 'skin' || (!forceTarget && looksLikeSkin)) {
+                loadSkinFromImageElement(img, file.name.replace(/\.[^.]+$/, ''));
+              } else {
+                setBackgroundMode('image', ev.target.result);
+                showToast('Gambar background "' + file.name + '" dipasang!', 'success');
+              }
+            };
+            img.src = ev.target.result;
+          };
+          reader.readAsDataURL(file);
+        }
+      }
+
+      function bindUIEvents() {
+        document.getElementById('btnToggleCamera').addEventListener('click', function () {
+          if (state.cameraActive) stopCameraTracking();
+          else startCameraTracking(document.getElementById('cameraDeviceSelect').value || undefined);
+        });
+        document.getElementById('btnToggleMic').addEventListener('click', toggleMicrophone);
+        document.getElementById('btnRecenter').addEventListener('click', function () {
+          state.calib.needsCalib = true;
+          setFramingMode(state.framingMode);
+          showToast('Posisi kepala & kamera dikalibrasi!', 'success');
+        });
+
+        document.getElementById('btnFramingQuick').addEventListener('click', function () {
+          setFramingMode(state.framingMode === 'vtuber' ? 'fullbody' : 'vtuber');
+        });
+        document.getElementById('btnModeVtuber').addEventListener('click', function () { setFramingMode('vtuber'); });
+        document.getElementById('btnModeFullBody').addEventListener('click', function () { setFramingMode('fullbody'); });
+
+        document.getElementById('btnSnapshot').addEventListener('click', takeSnapshot);
+        document.getElementById('btnRecordVideo').addEventListener('click', toggleVideoRecording);
+
+        function toggleHudVisibility() {
+          state.hudHidden = !state.hudHidden;
+          document.getElementById('stageContainer').classList.toggle('ui-hidden', state.hudHidden);
+        }
+        document.getElementById('btnHideHud').addEventListener('click', toggleHudVisibility);
+        window.addEventListener('keydown', function (e) {
+          if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+          if (e.key === 'h' || e.key === 'H') toggleHudVisibility();
+        });
+
+        const drawer = document.getElementById('studioDrawer');
+        function syncDrawer() { drawer.classList.toggle('translate-x-[110%]', !state.drawerOpen); }
+        syncDrawer();
+        document.getElementById('btnToggleDrawer').addEventListener('click', function () {
+          state.drawerOpen = !state.drawerOpen;
+          syncDrawer();
+        });
+
+        document.getElementById('btnMinimizePip').addEventListener('click', function () {
+          state.pipMinimized = !state.pipMinimized;
+          document.getElementById('pipBody').classList.toggle('hidden', state.pipMinimized);
+          document.getElementById('pipJointReadout').classList.toggle('hidden', state.pipMinimized);
+        });
+
+        const tabBtns = document.querySelectorAll('.studio-tab');
+        for (let i = 0; i < tabBtns.length; i++) {
+          tabBtns[i].addEventListener('click', function () {
+            const target = this.getAttribute('data-tab');
+            const panels = ['skin', 'face', 'bg', 'motion'];
+            for (let j = 0; j < panels.length; j++) {
+              document.getElementById('tabPanel-' + panels[j]).classList.toggle('hidden', panels[j] !== target);
+            }
+            for (let j = 0; j < tabBtns.length; j++) {
+              const act = tabBtns[j].getAttribute('data-tab') === target;
+              tabBtns[j].className = 'studio-tab py-2 px-1.5 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 transition ' + (
+                act ? 'bg-sky-500/20 text-sky-300 border border-sky-400/30' : 'text-slate-300 hover:bg-slate-800/60'
+              );
+            }
+          });
+        }
+
+        document.getElementById('skinFileInput').addEventListener('change', function (e) {
+          if (e.target.files && e.target.files[0]) {
+            handleDroppedOrPickedFile(e.target.files[0], 'skin');
+            e.target.value = '';
+          }
+        });
+
+        document.getElementById('chkAutoCleanSkin').addEventListener('change', function (e) {
+          state.autoCleanOpaqueSkin = e.target.checked;
+          processRawSkinToCleanSkin(true);
+        });
+        document.getElementById('skinCleanTolerance').addEventListener('input', function (e) {
+          state.cleanTolerance = parseInt(e.target.value, 10);
+          document.getElementById('skinCleanVal').textContent = state.cleanTolerance;
+          processRawSkinToCleanSkin(true);
+        });
+
+        function fetchUsernameSkin() {
+          const raw = document.getElementById('mcUsernameInput').value.trim();
+          const username = raw.replace(/[^a-zA-Z0-9_]/g, '');
+          if (!username) { showToast('Masukkan username Minecraft Java.', 'error'); return; }
+          showToast('Mengambil & menyesuaikan skin "' + username + '"...', 'info');
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = function () { loadSkinFromImageElement(img, username); };
+          img.onerror = function () { showToast('Username tidak ditemukan. Upload file PNG/JPG langsung.', 'error'); };
+          img.src = 'https://minotar.net/skin/' + encodeURIComponent(username);
+        }
+        document.getElementById('btnFetchUsernameSkin').addEventListener('click', fetchUsernameSkin);
+        document.getElementById('mcUsernameInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') fetchUsernameSkin(); });
+
+        document.getElementById('btnDownloadSkin').addEventListener('click', function () {
+          const a = document.createElement('a');
+          a.href = skinCanvas.toDataURL('image/png');
+          a.download = (state.activeSkinName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'mc-skin') + '-clean.png';
+          a.click();
+          showToast('Skin PNG bersih diunduh!', 'success');
+        });
+
+        document.getElementById('btnArmModelToggle').addEventListener('click', function () {
+          state.slimArms = !state.slimArms;
+          buildPlayerMeshes();
+        });
+        document.getElementById('btnOuterLayerToggle').addEventListener('click', function () {
+          state.showOuterLayer = !state.showOuterLayer;
+          const el = document.getElementById('outerLayerText');
+          el.textContent = state.showOuterLayer ? 'Aktif (3D Tebal)' : 'Nonaktif (Base)';
+          el.className = 'text-xs font-semibold ' + (state.showOuterLayer ? 'text-emerald-400' : 'text-slate-400');
+          applyOuterLayerVisibility();
+        });
+        document.getElementById('heldItemSelect').addEventListener('change', function (e) {
+          state.heldItem = e.target.value;
+          updateHeldItemMesh();
+        });
+
+        // Smart Face & 3D Hair Controls
+        document.getElementById('btnReanalyzeSkinFace').addEventListener('click', function () {
+          state.eyeStyleMode = 'auto';
+          state.hairVolumeMode = 'auto';
+          const d = skinCtx.getImageData(0, 0, 64, 64).data;
+          analyzeAndAdaptSkinFace(d);
+          rebuildRenderTextureAndRig();
+          showToast('Muka & rambut 3D dideteksi ulang dan disesuaikan!', 'success');
+        });
+
+        const hairModeBtns = document.querySelectorAll('.hairmode-btn');
+        for (let i = 0; i < hairModeBtns.length; i++) {
+          hairModeBtns[i].addEventListener('click', function () {
+            state.hairVolumeMode = this.getAttribute('data-hairmode');
+            for (let j = 0; j < hairModeBtns.length; j++) {
+              const act = hairModeBtns[j].getAttribute('data-hairmode') === state.hairVolumeMode;
+              hairModeBtns[j].className = 'hairmode-btn py-1.5 px-1.5 rounded-lg text-[10px] font-semibold border transition ' + (
+                act ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200' : 'bg-slate-900 border-slate-700 text-slate-300'
+              );
+            }
+            buildPlayerMeshes();
+          });
+        }
+
+        document.getElementById('chkHairPhysics').addEventListener('change', function (e) { state.hairPhysics = e.target.checked; });
+        document.getElementById('hairBounceRange').addEventListener('input', function (e) {
+          const val = parseInt(e.target.value, 10);
+          state.hairBounce = val / 100;
+          document.getElementById('hairBounceVal').textContent = val + '%';
+        });
+        document.getElementById('hairDepthRange').addEventListener('input', function (e) {
+          const val = parseInt(e.target.value, 10);
+          state.hairDepth = val / 100;
+          document.getElementById('hairDepthVal').textContent = val + '%';
+          buildPlayerMeshes();
+        });
+
+        document.getElementById('chkCustomFace').addEventListener('change', function (e) {
+          state.customFace = e.target.checked;
+          updateRenderSkinTexture();
+        });
+        document.getElementById('chkEyeShine').addEventListener('change', function (e) { state.eyeShine = e.target.checked; });
+
+        const eyeStyleBtns = document.querySelectorAll('.eyestyle-btn');
+        for (let i = 0; i < eyeStyleBtns.length; i++) {
+          eyeStyleBtns[i].addEventListener('click', function () {
+            state.eyeStyleMode = this.getAttribute('data-eyestyle');
+            for (let j = 0; j < eyeStyleBtns.length; j++) {
+              const act = eyeStyleBtns[j].getAttribute('data-eyestyle') === state.eyeStyleMode;
+              eyeStyleBtns[j].className = 'eyestyle-btn py-1.5 px-1.5 rounded-lg text-[10px] font-semibold border transition ' + (
+                act ? 'bg-sky-500/20 border-sky-400 text-sky-200' : 'bg-slate-900 border-slate-700 text-slate-300'
+              );
+            }
+            const d = skinCtx.getImageData(0, 0, 64, 64).data;
+            analyzeAndAdaptSkinFace(d);
+            rebuildRenderTextureAndRig();
+          });
+        }
+
+        document.getElementById('eyeYRange').addEventListener('input', function (e) {
+          state.faceLayout.eyeY = parseInt(e.target.value, 10) / 100;
+          document.getElementById('eyeYVal').textContent = state.faceLayout.eyeY.toFixed(2) + ' px';
+        });
+        document.getElementById('eyeXRange').addEventListener('input', function (e) {
+          state.faceLayout.eyeX = parseInt(e.target.value, 10) / 100;
+          document.getElementById('eyeXVal').textContent = state.faceLayout.eyeX.toFixed(2) + ' px';
+        });
+        document.getElementById('mouthYRange').addEventListener('input', function (e) {
+          state.faceLayout.mouthY = parseInt(e.target.value, 10) / 100;
+          document.getElementById('mouthYVal').textContent = state.faceLayout.mouthY.toFixed(2) + ' px';
+        });
+
+        document.getElementById('irisColorPicker').addEventListener('input', function (e) {
+          state.faceColors.irisL = e.target.value; refreshFaceMaterials();
+        });
+        document.getElementById('irisRightColorPicker').addEventListener('input', function (e) {
+          state.faceColors.irisR = e.target.value; refreshFaceMaterials();
+        });
+        document.getElementById('faceSkinColorPicker').addEventListener('input', function (e) {
+          state.faceColors.skin = e.target.value; refreshFaceMaterials(); updateRenderSkinTexture();
+        });
+        document.getElementById('mouthColorPicker').addEventListener('input', function (e) {
+          state.faceColors.mouth = e.target.value; refreshFaceMaterials();
+        });
+
+        const exprBtns = document.querySelectorAll('.expr-btn');
+        for (let i = 0; i < exprBtns.length; i++) {
+          exprBtns[i].addEventListener('click', function () {
+            state.expressionPreset = this.getAttribute('data-expr');
+            for (let j = 0; j < exprBtns.length; j++) {
+              const act = exprBtns[j].getAttribute('data-expr') === state.expressionPreset;
+              exprBtns[j].className = 'expr-btn py-1 px-1.5 rounded-lg text-[10px] font-semibold border transition ' + (
+                act ? 'bg-sky-500/20 border-sky-400 text-sky-200' : 'bg-slate-900 border-slate-700 text-slate-300'
+              );
+            }
+          });
+        }
+
+        document.getElementById('micGainRange').addEventListener('input', function (e) {
+          const val = parseInt(e.target.value, 10);
+          state.micGain = val / 100;
+          document.getElementById('micGainVal').textContent = val + '%';
+        });
+        document.getElementById('faceMouthGainRange').addEventListener('input', function (e) {
+          const val = parseInt(e.target.value, 10);
+          state.faceMouthGain = val / 100;
+          document.getElementById('faceMouthGainVal').textContent = val + '%';
+        });
+
+        const bgBtns = document.querySelectorAll('.bg-preset-btn');
+        for (let i = 0; i < bgBtns.length; i++) {
+          bgBtns[i].addEventListener('click', function () { setBackgroundMode(this.getAttribute('data-bg')); });
+        }
+        document.getElementById('bgFileInput').addEventListener('change', function (e) {
+          if (e.target.files && e.target.files[0]) {
+            handleDroppedOrPickedFile(e.target.files[0], 'bg');
+            e.target.value = '';
+          }
+        });
+        document.getElementById('btnApplyBgUrl').addEventListener('click', function () {
+          const url = document.getElementById('bgUrlInput').value.trim();
+          if (!url || url.indexOf('http') !== 0) { showToast('Masukkan link URL gambar https:// yang valid.', 'error'); return; }
+          const testImg = new Image();
+          testImg.onload = function () { setBackgroundMode('image', url); showToast('Background URL dipasang!', 'success'); };
+          testImg.onerror = function () { showToast('Gagal memuat gambar dari URL tersebut.', 'error'); };
+          testImg.src = url;
+        });
+        document.getElementById('bgColorPicker').addEventListener('input', function (e) { setBackgroundMode('solid', e.target.value); });
+        const solidBtns = document.querySelectorAll('.solid-color-btn');
+        for (let i = 0; i < solidBtns.length; i++) {
+          solidBtns[i].addEventListener('click', function () {
+            const hex = this.getAttribute('data-solid');
+            document.getElementById('bgColorPicker').value = hex;
+            setBackgroundMode(hex === '#111927' ? 'darkblue' : 'solid', hex);
+          });
+        }
+        document.getElementById('chkShowFloorGrid').addEventListener('change', function (e) {
+          state.showFloorGrid = e.target.checked;
+          floorGroup.visible = state.showFloorGrid;
+        });
+
+        document.getElementById('cameraDeviceSelect').addEventListener('change', function (e) {
+          if (state.cameraActive && e.target.value) startCameraTracking(e.target.value);
+        });
+        document.getElementById('chkMirrorMode').addEventListener('change', function (e) {
+          state.mirrorMode = e.target.checked;
+          arBgVideo.classList.toggle('mirrored', state.mirrorMode);
+        });
+        document.getElementById('chkBendJoints').addEventListener('change', function (e) { state.bendJoints = e.target.checked; });
+        document.getElementById('chkRootMotion').addEventListener('change', function (e) {
+          state.rootMotion = e.target.checked;
+          state.calib.needsCalib = true;
+        });
+        document.getElementById('smoothingRange').addEventListener('input', function (e) {
+          const val = parseInt(e.target.value, 10);
+          state.smoothing = val / 100;
+          document.getElementById('smoothingVal').textContent = val + '%';
+        });
+
+        const demoBtns = document.querySelectorAll('.demo-mode-btn');
+        for (let i = 0; i < demoBtns.length; i++) {
+          demoBtns[i].addEventListener('click', function () {
+            state.demoMode = this.getAttribute('data-demo');
+            if (state.demoMode === 'dance' || state.demoMode === 'run' || state.demoMode === 'squat') setFramingMode('fullbody');
+            for (let j = 0; j < demoBtns.length; j++) {
+              const act = demoBtns[j].getAttribute('data-demo') === state.demoMode;
+              demoBtns[j].className = 'demo-mode-btn px-2.5 py-2 rounded-xl text-xs font-medium border transition ' +
+                (demoBtns[j].getAttribute('data-demo') === 'idle' ? 'col-span-2 ' : '') +
+                (act ? 'bg-sky-500/20 border-sky-400 text-sky-200' : 'bg-slate-900/80 border-slate-700 text-slate-300 hover:bg-slate-800');
+            }
+          });
+        }
+        document.getElementById('btnResetCameraView').addEventListener('click', function () { setFramingMode(state.framingMode); });
+
+        const overlay = document.getElementById('globalDropOverlay');
+        let dragDepth = 0;
+        window.addEventListener('dragenter', function (e) { e.preventDefault(); dragDepth++; overlay.classList.remove('hidden'); });
+        window.addEventListener('dragover', function (e) { e.preventDefault(); });
+        window.addEventListener('dragleave', function (e) { e.preventDefault(); dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) overlay.classList.add('hidden'); });
+        window.addEventListener('drop', function (e) {
+          e.preventDefault();
+          dragDepth = 0;
+          overlay.classList.add('hidden');
+          if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+            const inSkinZone = e.target && e.target.closest && e.target.closest('#skinDropZone');
+            handleDroppedOrPickedFile(e.dataTransfer.files[0], inSkinZone ? 'skin' : null);
+          }
+        });
+
+        wrapEl.addEventListener('pointerdown', function (e) {
+          orbitState.isDragging = true; orbitState.lastX = e.clientX; orbitState.lastY = e.clientY;
+        });
+        window.addEventListener('pointermove', function (e) {
+          if (!orbitState.isDragging) return;
+          const dx = e.clientX - orbitState.lastX, dy = e.clientY - orbitState.lastY;
+          orbitState.lastX = e.clientX; orbitState.lastY = e.clientY;
+          orbitState.theta -= dx * 0.008;
+          orbitState.phi = Math.max(-0.35, Math.min(0.95, orbitState.phi + dy * 0.006));
+          updateCameraFromOrbit();
+        });
+        window.addEventListener('pointerup', function () { orbitState.isDragging = false; });
+        wrapEl.addEventListener('wheel', function (e) {
+          e.preventDefault();
+          orbitState.distance = Math.max(1.3, Math.min(8.5, orbitState.distance + e.deltaY * 0.0025));
+          updateCameraFromOrbit();
+        }, { passive: false });
+
+        window.addEventListener('resize', function () {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+      }
+
+      // ---------- RENDER LOOP ----------
+      let lastFrameTime = performance.now(), frameCount = 0, lastFpsCheck = performance.now();
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) * 0.001));
+        lastFrameTime = now;
+        const t = now * 0.001;
+
+        if (state.cameraActive && state.holisticReady && !trackBusy && webcamVideo.readyState >= 2) {
+          trackBusy = true;
+          holisticInstance.send({ image: webcamVideo }).then(function () { trackBusy = false; }).catch(function () { trackBusy = false; });
+        }
+
+        sampleMicVolume();
+
+        if (!(state.cameraActive && (now - state.lastTrackTime < 1400))) {
+          updateDemoPose(t);
+        }
+
+        const alpha = Math.max(0.10, Math.min(0.88, 1 - state.smoothing * 0.85));
+        rig.hipsPivot.position.lerp(targetRootPos, alpha);
+        rig.torsoPivot.quaternion.slerp(targetQuats.torso, alpha);
+        rig.headPivot.quaternion.slerp(targetQuats.head, alpha);
+        rig.leftShoulderPivot.quaternion.slerp(targetQuats.leftShoulder, alpha);
+        rig.leftElbowPivot.quaternion.slerp(targetQuats.leftElbow, alpha);
+        rig.rightShoulderPivot.quaternion.slerp(targetQuats.rightShoulder, alpha);
+        rig.rightElbowPivot.quaternion.slerp(targetQuats.rightElbow, alpha);
+        rig.leftHipPivot.quaternion.slerp(targetQuats.leftHip, alpha);
+        rig.leftKneePivot.quaternion.slerp(targetQuats.leftKnee, alpha);
+        rig.rightHipPivot.quaternion.slerp(targetQuats.rightHip, alpha);
+        rig.rightKneePivot.quaternion.slerp(targetQuats.rightKnee, alpha);
+
+        updateAnimatedFace(dt, t);
+        updateHairPhysics(dt, t);
+
+        for (let i = 0; i < animatedBiomeItems.length; i++) {
+          const item = animatedBiomeItems[i];
+          if (item.type === 'cloud') {
+            item.mesh.position.x += 0.006 * item.speed;
+            if (item.mesh.position.x > 8) item.mesh.position.x = -8;
+          } else if (item.type === 'wave') {
+            item.mesh.position.y = -0.32 + Math.sin(t * 2.2) * 0.04;
+          } else if (item.type === 'crystal') {
+            item.mesh.rotation.y = t * 1.8 + item.phase;
+            item.mesh.rotation.x = t * 1.1;
+            item.mesh.position.y = item.baseY + Math.sin(t * 2.5 + item.phase) * 0.12;
+          }
+        }
+
+        renderer.render(scene, camera);
+
+        frameCount++;
+        if (now - lastFpsCheck >= 1000) {
+          document.getElementById('fpsCounter').textContent = Math.round((frameCount * 1000) / (now - lastFpsCheck)) + ' fps';
+          frameCount = 0;
+          lastFpsCheck = now;
+        }
+      }
+
+      window.addEventListener('load', function () {
+        if (window.lucide && window.lucide.createIcons) window.lucide.createIcons();
+        renderPresetSkinsGrid();
+        applyPresetSkin('niam');
+        setBackgroundMode('darkblue');
+        setFramingMode('vtuber');
+        bindUIEvents();
+        populateCameraList();
+        requestAnimationFrame(animate);
+      });
+    })();
+  </script>
+</body>
+</html>
